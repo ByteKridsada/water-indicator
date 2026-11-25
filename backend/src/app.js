@@ -11,6 +11,7 @@ import userRoutes from './routes/users.js';
 import locationRoutes from './routes/locations.js';
 import indicatorTypeRoutes from './routes/indicatorTypes.js';
 import { locationReadings, readings } from './routes/readings.js';
+import { locationImages, images } from './routes/images.js';
 
 export function createApp() {
   const app = express();
@@ -32,8 +33,10 @@ export function createApp() {
   app.use('/api/v1/teams', authenticate, teamRoutes);
   app.use('/api/v1/users', authenticate, userRoutes);
   app.use('/api/v1/locations/:locationId/readings', authenticate, locationReadings);
+  app.use('/api/v1/locations/:locationId/images', authenticate, locationImages);
   app.use('/api/v1/locations', authenticate, locationRoutes);
   app.use('/api/v1/readings', authenticate, readings);
+  app.use('/api/v1/images', authenticate, images);
   app.use('/api/v1/indicator-types', authenticate, indicatorTypeRoutes);
 
   app.use((_req, res) =>

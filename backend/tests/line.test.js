@@ -571,3 +571,63 @@ test('bot: text messages and non-user sources', async () => {
   assert.equal(bot.downloads.length, 0);
   assert.equal((await imageRows()).length, before);
 });
+
+// ---- Task 6: image list and file routes ----
+test('image list: newest first, uploaded_by, paging, no line_user_id, authz', async () => {
+  const s = await setupLinked('imglist');
+  const a = (await postImageEvent(s.lineUserId)).row;
+  const b = (await postImageEvent(s.lineUserId)).row;
+  const c = (await postImageEvent(s.lineUserId)).row;
+  // force a deterministic order and a deleted row
+  await one(`UPDATE images SET received_at = now() - interval '3 hours' WHERE id = $1 RETURNING id`, [a.id]);
+  await one(`UPDATE images SET received_at = now() - interval '1 hours' WHERE id = $1 RETURNING id`, [b.id]);
+  await one(`UPDATE images SET status = 'deleted', file_path = NULL WHERE id = $1 RETURNING id`, [c.id]);
+  // an image with no user attached
+  await one(`UPDATE images SET user_id = NULL, received_at = now() - interval '2 hours' WHERE id = $1 RETURNING id`, [a.id]);
+
+  const member = (await call('/api/v1/auth/login', { method: 'POST', body: { email: s.user.email, password: PASSWORD } })).data.data.token;
+  const res = await call(`/api/v1/locations/${s.locationId}/images`, { token: member });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.data.data.map((i) => i.id), [b.id, a.id]);
+  assert.deepEqual(res.data.data[0].uploaded_by, { first_name: 'สุชาดา', last_name: 'อินทร' });
+  assert.equal(res.data.data[1].uploaded_by, null);
+  assert.equal(res.data.data[0].file_url, `/api/v1/images/${b.id}/file`);
+  assert.deepEqual(res.data.meta, { page: 1, limit: 20, total: 2 });
+  assert.ok(!JSON.stringify(res.data).includes('line_user_id'));
+  assert.ok(!JSON.stringify(res.data).includes(s.lineUserId));
+
+  const page2 = await call(`/api/v1/locations/${s.locationId}/images?page=2&limit=1`, { token: member });
+  assert.deepEqual(page2.data.data.map((i) => i.id), [a.id]);
+
+  const outsider = await mkUser('img-outsider@example.org');
+  assert.equal((await call(`/api/v1/locations/${s.locationId}/images`, { token: outsider.token })).status, 403);
+  assert.equal((await call(`/api/v1/locations/${s.locationId}/images`, { token: s.admin })).status, 200);
+  assert.equal((await call(`/api/v1/locations/${crypto.randomUUID()}/images`, { token: s.admin })).status, 404);
+  assert.equal((await call(`/api/v1/locations/${s.locationId}/images`)).status, 401);
+});
+
+test('image file: bytes for editor, 403 outsider, 410 gone, 404, 401', async () => {
+  const s = await setupLinked('imgfile');
+  const { row } = await postImageEvent(s.lineUserId);
+  const member = (await call('/api/v1/auth/login', { method: 'POST', body: { email: s.user.email, password: PASSWORD } })).data.data.token;
+  const get = (id, token) =>
+    fetch(`${base}/api/v1/images/${id}/file`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+
+  const ok = await get(row.id, member);
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('content-type'), /^image\/png/);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), PNG_BYTES);
+  assert.equal((await get(row.id, s.admin)).status, 200);
+
+  const outsider = await mkUser('img-outsider2@example.org');
+  assert.equal((await get(row.id, outsider.token)).status, 403);
+  assert.equal((await get(row.id)).status, 401);
+  assert.equal((await get(crypto.randomUUID(), member)).status, 404);
+
+  await one(`UPDATE images SET file_path = NULL, status = 'deleted' WHERE id = $1 RETURNING id`, [row.id]);
+  const gone = await get(row.id, member);
+  assert.equal(gone.status, 410);
+  const body = await gone.json();
+  assert.equal(body.error.code, 'GONE');
+  assert.equal(body.error.message, 'รูปนี้ถูกลบตามนโยบายเก็บรักษาแล้ว');
+});
