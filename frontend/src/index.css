@@ -695,7 +695,7 @@ fieldset {
 }
 
 .locations-row {
-  grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(90px, 0.8fr) minmax(90px, 0.8fr) minmax(110px, 1fr) 120px;
+  grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(90px, 0.8fr) minmax(110px, 1fr) 120px;
 }
 
 .users-row {

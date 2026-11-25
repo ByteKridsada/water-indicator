@@ -45,6 +45,8 @@ CREATE TABLE users (
     first_name      VARCHAR(100),
     last_name       VARCHAR(100),
     avatar_image_path VARCHAR(500),             -- profile image, served only through GET /auth/me/avatar or /users/:id/avatar
+    line_user_id    VARCHAR(255) UNIQUE,        -- LINE account bound to this user (nullable)
+    -- line_location_id is added below, after locations exists (users and locations reference each other)
     role            user_role NOT NULL DEFAULT 'member',
     is_active       BOOLEAN NOT NULL DEFAULT true,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -69,15 +71,16 @@ CREATE TABLE locations (
     longitude       NUMERIC(10, 7) NOT NULL CHECK (longitude BETWEEN -180 AND 180),
     meta_data_1     VARCHAR(255),                 -- ประเภทข้อมูล เช่น หมวดหมู่/สถานะ ตามการใช้งาน
     avatar_image_path VARCHAR(500),               -- รูปที่ใช้เป็นหมุดบนแผนที่
-    line_user_id    VARCHAR(255) UNIQUE,          -- LINE User ID ที่ผูกไว้สำหรับส่งรูปเข้า location นี้ (nullable)
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX idx_locations_team_id ON locations(team_id);
 CREATE INDEX idx_locations_created_by_user_id ON locations(created_by_user_id);
-CREATE INDEX idx_locations_line_user_id ON locations(line_user_id);
 CREATE INDEX idx_locations_lat_lng ON locations(latitude, longitude);
+
+-- location ที่รูปจาก LINE ของ user นี้จะถูกส่งไป (the location photos from this user's LINE go to)
+ALTER TABLE users ADD COLUMN line_location_id UUID REFERENCES locations(id) ON DELETE SET NULL;
 
 -- ------------------------------------------------------------
 -- indicator_types: master data ของตัวชี้วัดคุณภาพน้ำ (pH, DO, Turbidity, ...)
@@ -92,8 +95,8 @@ CREATE TABLE indicator_types (
 );
 
 -- ------------------------------------------------------------
--- images: รูปภาพที่รับเข้ามาผ่าน LINE OA ผูกกับ location (ไม่ใช่ user)
--- การจับคู่ภาพเข้ากับ location ทำผ่าน locations.line_user_id
+-- images: รูปภาพที่รับเข้ามาผ่าน LINE OA ผูกกับ location
+-- การจับคู่ภาพเข้ากับ location ทำผ่าน users.line_user_id -> users.line_location_id
 -- ------------------------------------------------------------
 CREATE TYPE image_status AS ENUM ('received', 'processing', 'processed', 'deleted', 'failed');
 

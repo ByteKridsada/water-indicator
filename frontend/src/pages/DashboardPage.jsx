@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { listLocations, deleteLocation } from '../api/locations.js';
 import { listTeams } from '../api/teams.js';
 import { useLocationImages } from '../hooks/useLocationImages.js';
-import { IconCheck, IconChevronRight, IconImage, IconLink, IconPin, IconPlus } from '../components/icons.jsx';
+import { IconChevronRight, IconImage, IconPin, IconPlus } from '../components/icons.jsx';
 import { timeAgo } from '../lib/format.js';
 
 export function DashboardPage() {
@@ -57,8 +57,6 @@ export function DashboardPage() {
     }
   }
 
-  const linked = locations.filter((l) => l.line_linked).length;
-
   return (
     <div className="page">
       <div className="page-head">
@@ -80,17 +78,6 @@ export function DashboardPage() {
           <div>
             <div className="stat__value num">{total}</div>
             <div className="stat__label">จุดตรวจวัดทั้งหมด</div>
-          </div>
-        </div>
-        <div className="stat">
-          <span className="stat__icon pill--indigo">
-            <IconLink size={22} />
-          </span>
-          <div>
-            <div className="stat__value num">
-              {linked} <span style={{ fontSize: 17, color: 'var(--muted)' }}>/ {locations.length}</span>
-            </div>
-            <div className="stat__label">ผูกบัญชี LINE แล้ว</div>
           </div>
         </div>
       </section>
@@ -137,7 +124,6 @@ export function DashboardPage() {
               <span>ทีม</span>
               <span>พิกัด</span>
               <span>ประเภทแหล่งน้ำ</span>
-              <span>LINE</span>
               <span>อัปเดตล่าสุด</span>
               <span />
             </div>
@@ -162,16 +148,6 @@ export function DashboardPage() {
                   {loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}
                 </span>
                 <span>{loc.meta_data_1 ? <span className="pill pill--neutral">{loc.meta_data_1}</span> : '—'}</span>
-                <span>
-                  {loc.line_linked ? (
-                    <span className="pill pill--teal">
-                      <IconCheck size={12} />
-                      ผูกแล้ว
-                    </span>
-                  ) : (
-                    <span className="pill pill--neutral">ยังไม่ผูก</span>
-                  )}
-                </span>
                 <span className="cell-sub">{timeAgo(loc.updated_at)}</span>
                 <div className="cell-actions">
                   {user?.role === 'admin' && (

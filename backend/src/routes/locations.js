@@ -18,8 +18,7 @@ const createBody = z.object({
   location_name: z.string().trim().min(1).max(255),
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
-  meta_data_1: metaData1,
-  line_user_id: z.string().trim().max(255).nullable().optional()
+  meta_data_1: metaData1
 });
 
 const patchBody = createBody.partial().refine((v) => Object.keys(v).length > 0, {
@@ -51,9 +50,8 @@ function parseBbox(raw) {
   return { minLng, minLat, maxLng, maxLat };
 }
 
-// line_user_id is personally identifying — expose it as a boolean in list responses, see docs/api-spec.md §5
-function serialize(row, { includeLineUserId = false } = {}) {
-  const out = {
+function serialize(row) {
+  return {
     id: row.id,
     location_name: row.location_name,
     team: row.team_id ? { id: row.team_id, team_name: row.team_name ?? null } : null,
@@ -61,12 +59,9 @@ function serialize(row, { includeLineUserId = false } = {}) {
     longitude: Number(row.longitude),
     meta_data_1: row.meta_data_1,
     avatar_image_url: row.avatar_image_path ? `/api/v1/locations/${row.id}/image` : null,
-    line_linked: Boolean(row.line_user_id),
     created_at: row.created_at,
     updated_at: row.updated_at
   };
-  if (includeLineUserId) out.line_user_id = row.line_user_id;
-  return out;
 }
 
 async function latestReadingsFor(locationIds) {
@@ -161,7 +156,7 @@ router.get('/:id', async (req, res, next) => {
     if (!row) throw notFound('ไม่พบจุดตรวจวัดนี้');
 
     const editable = canEditLocation(req.user, row);
-    const data = serialize(row, { includeLineUserId: editable });
+    const data = serialize(row);
     data.can_edit = editable;
 
     const grouped = await latestReadingsFor([row.id]);
@@ -192,8 +187,8 @@ router.post('/', async (req, res, next) => {
     const created = await one(
       `INSERT INTO locations
             (team_id, created_by_user_id, location_name,
-             latitude, longitude, meta_data_1, line_user_id)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)
+             latitude, longitude, meta_data_1)
+            VALUES ($1,$2,$3,$4,$5,$6)
          RETURNING *`,
       [
         teamId,
@@ -201,14 +196,13 @@ router.post('/', async (req, res, next) => {
         body.location_name,
         body.latitude,
         body.longitude,
-        body.meta_data_1 ?? null,
-        body.line_user_id ?? null
+        body.meta_data_1 ?? null
       ]
     );
 
     const team = teamId ? await one(`SELECT team_name FROM teams WHERE id = $1`, [teamId]) : null;
     res.status(201).json({
-      data: serialize({ ...created, team_name: team?.team_name }, { includeLineUserId: true })
+      data: serialize({ ...created, team_name: team?.team_name })
     });
   } catch (err) {
     next(err);
@@ -231,8 +225,7 @@ router.patch('/:id', async (req, res, next) => {
       'location_name',
       'latitude',
       'longitude',
-      'meta_data_1',
-      'line_user_id'
+      'meta_data_1'
     ];
     const sets = [];
     const params = [];
@@ -253,7 +246,7 @@ router.patch('/:id', async (req, res, next) => {
       ? await one(`SELECT team_name FROM teams WHERE id = $1`, [updated.team_id])
       : null;
     res.json({
-      data: serialize({ ...updated, team_name: team?.team_name }, { includeLineUserId: true })
+      data: serialize({ ...updated, team_name: team?.team_name })
     });
   } catch (err) {
     next(err);

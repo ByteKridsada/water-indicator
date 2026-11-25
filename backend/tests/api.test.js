@@ -292,8 +292,7 @@ test('สมาชิกที่มีทีมแล้ว สร้าง loc
       location_name: 'ท่าน้ำบ้านดง',
       latitude: 18.7904,
       longitude: 98.9847,
-      meta_data_1: 'แม่น้ำ',
-      line_user_id: 'U4af4980629'
+      meta_data_1: 'แม่น้ำ'
     }
   });
   assert.equal(res.status, 201, JSON.stringify(res.data));
@@ -364,22 +363,15 @@ test('สมาชิกย้าย location ไปทีมอื่นไม�
   assert.equal(asAdmin.status, 200);
 });
 
-test('list ส่ง line_linked ไม่ส่ง line_user_id ดิบ', async () => {
-  const res = await call('/api/v1/locations', { token: memberC.token });
-  assert.equal(res.status, 200);
-  const item = res.data.data.find((l) => l.id === locationId);
-  assert.equal(item.line_linked, true);
+test('location payloads carry no LINE fields', async () => {
+  const list = await call('/api/v1/locations', { token: memberC.token });
+  const item = list.data.data.find((l) => l.id === locationId);
   assert.equal('line_user_id' in item, false);
-});
+  assert.equal('line_linked' in item, false);
 
-test('detail ส่ง line_user_id ให้คนที่แก้ไขได้ แต่ไม่ส่งให้คนอื่น', async () => {
-  const editor = await call(`/api/v1/locations/${locationId}`, { token: memberA.token });
-  assert.equal(editor.data.data.can_edit, true);
-  assert.equal(editor.data.data.line_user_id, 'U4af4980629');
-
-  const outsider = await call(`/api/v1/locations/${locationId}`, { token: memberC.token });
-  assert.equal(outsider.data.data.can_edit, false);
-  assert.equal('line_user_id' in outsider.data.data, false);
+  const detail = await call(`/api/v1/locations/${locationId}`, { token: memberA.token });
+  assert.equal('line_user_id' in detail.data.data, false);
+  assert.equal('line_linked' in detail.data.data, false);
 });
 
 test('ค้นหาและ bbox กรองได้ และ bbox ผิดรูป -> 400', async () => {

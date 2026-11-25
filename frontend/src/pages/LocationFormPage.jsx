@@ -20,7 +20,6 @@ const emptyForm = {
   latitude: null,
   longitude: null,
   meta_data_1: '',
-  line_user_id: '',
 };
 
 function ImageCard({ isEdit, canEdit, imageUrl, onUpload, onDelete }) {
@@ -109,7 +108,6 @@ export function LocationFormPage() {
           latitude: data.latitude,
           longitude: data.longitude,
           meta_data_1: data.meta_data_1 || '',
-          line_user_id: data.line_user_id || '',
         });
         setCanEdit(data.can_edit);
         if (data.avatar_image_url) {
@@ -138,7 +136,6 @@ export function LocationFormPage() {
         latitude: form.latitude,
         longitude: form.longitude,
         meta_data_1: form.meta_data_1 || null,
-        line_user_id: form.line_user_id || null,
       };
       if (user.role === 'admin') {
         payload.team_id = form.team_id || null;
@@ -240,16 +237,6 @@ export function LocationFormPage() {
                     onChange={(e) => update('meta_data_1', e.target.value)}
                   />
                   <p className="hint">รอเจ้าของโครงการยืนยันชุดตัวเลือกที่แน่นอน</p>
-                </div>
-                <div className="field">
-                  <label htmlFor="loc-line">LINE User ID (ถ้ามี)</label>
-                  <input
-                    id="loc-line"
-                    className="input"
-                    type="text"
-                    value={form.line_user_id}
-                    onChange={(e) => update('line_user_id', e.target.value)}
-                  />
                 </div>
               </section>
 

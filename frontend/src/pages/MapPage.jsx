@@ -152,7 +152,6 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <span className="pill pill--indigo">{location.team ? location.team.team_name : 'ไม่มีทีม'}</span>
-        {location.line_linked && <span className="pill pill--teal">ผูก LINE แล้ว</span>}
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
