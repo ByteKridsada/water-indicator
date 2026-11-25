@@ -22,11 +22,12 @@ const adminView = (r) => ({
   is_active: r.is_active,
   team: r.team_id ? { id: r.team_id, team_name: r.team_name } : null,
   avatar_url: r.avatar_image_path ? `/api/v1/users/${r.id}/avatar?v=${avatarVersion(r)}` : null,
+  line_linked: Boolean(r.line_user_id),
   created_at: r.created_at
 });
 
 const ADMIN_SELECT = `SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active,
-              u.created_at, u.updated_at, u.avatar_image_path, u.team_id, t.team_name
+              u.created_at, u.updated_at, u.avatar_image_path, u.team_id, u.line_user_id, t.team_name
          FROM users u
          LEFT JOIN teams t ON t.id = u.team_id`;
 
@@ -158,6 +159,20 @@ router.post('/:id/reset-password', async (req, res, next) => {
 
     res.set('Cache-Control', 'no-store');
     res.json({ data: { temporary_password: temporaryPassword } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin unlinks someone's LINE account (e.g. a lost phone)
+router.delete('/:id/line', async (req, res, next) => {
+  try {
+    const updated = await one(
+      `UPDATE users SET line_user_id = NULL, line_location_id = NULL WHERE id = $1 RETURNING id`,
+      [req.params.id]
+    );
+    if (!updated) throw notFound('ไม่พบผู้ใช้นี้');
+    res.json({ data: adminView(await one(`${ADMIN_SELECT} WHERE u.id = $1`, [updated.id])) });
   } catch (err) {
     next(err);
   }

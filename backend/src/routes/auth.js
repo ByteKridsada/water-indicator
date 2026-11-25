@@ -25,7 +25,8 @@ export const lastName = z.string().trim().min(1, 'กรุณากรอกน
 const registerBody = credentials.extend({ first_name: firstName, last_name: lastName });
 
 // columns publicUser needs; every query that returns the current user selects these
-const USER_COLUMNS = 'id, email, first_name, last_name, role, team_id, avatar_image_path, updated_at';
+const USER_COLUMNS =
+  'id, email, first_name, last_name, role, team_id, avatar_image_path, updated_at, line_user_id';
 
 // dummy hash for the "email not found" case so response timing stays similar (prevents timing-based user enumeration)
 const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
@@ -44,13 +45,15 @@ export const publicUser = (row) => ({
   last_name: row.last_name ?? null,
   role: row.role,
   team: row.team_id ? { id: row.team_id, team_name: row.team_name ?? null } : null,
-  avatar_url: row.avatar_image_path ? `/api/v1/auth/me/avatar?v=${avatarVersion(row)}` : null
+  avatar_url: row.avatar_image_path ? `/api/v1/auth/me/avatar?v=${avatarVersion(row)}` : null,
+  // only the boolean leaves the server, never the raw LINE user id
+  line_linked: Boolean(row.line_user_id)
 });
 
 async function loadUser(id) {
   return one(
     `SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.team_id,
-            u.avatar_image_path, u.updated_at, t.team_name
+            u.avatar_image_path, u.updated_at, u.line_user_id, t.team_name
        FROM users u
        LEFT JOIN teams t ON t.id = u.team_id
       WHERE u.id = $1`,
@@ -77,28 +80,34 @@ router.post('/register', async (req, res, next) => {
   }
 });
 
+// Shared by /auth/login and /line/link: looks the user up by email, checks the password and
+// the active flag, and returns the row. Same message for "no such email" and "wrong password".
+export async function verifyCredentials(body) {
+  const { email, password } = credentials.parse(body);
+  const row = await one(
+    `SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.team_id,
+            u.avatar_image_path, u.updated_at, u.line_user_id, u.password_hash, u.is_active, t.team_name
+       FROM users u
+       LEFT JOIN teams t ON t.id = u.team_id
+      WHERE u.email = $1`,
+    [email]
+  );
+
+  const passwordOk = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
+
+  // same message in every case — never reveal whether the email actually exists
+  if (!row || !passwordOk) {
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+  }
+  if (!row.is_active) {
+    throw new AppError(403, 'ACCOUNT_DISABLED', 'บัญชีนี้ถูกระงับการใช้งาน');
+  }
+  return row;
+}
+
 router.post('/login', rateLimit({ max: 10 }), async (req, res, next) => {
   try {
-    const { email, password } = credentials.parse(req.body);
-    const row = await one(
-      `SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.team_id,
-              u.avatar_image_path, u.updated_at, u.password_hash, u.is_active, t.team_name
-         FROM users u
-         LEFT JOIN teams t ON t.id = u.team_id
-        WHERE u.email = $1`,
-      [email]
-    );
-
-    const passwordOk = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
-
-    // same message in every case — never reveal whether the email actually exists
-    if (!row || !passwordOk) {
-      throw new AppError(401, 'INVALID_CREDENTIALS', 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
-    }
-    if (!row.is_active) {
-      throw new AppError(403, 'ACCOUNT_DISABLED', 'บัญชีนี้ถูกระงับการใช้งาน');
-    }
-
+    const row = await verifyCredentials(req.body);
     res.json({ data: { token: signToken(row), user: publicUser(row) } });
   } catch (err) {
     next(err);
@@ -183,6 +192,19 @@ router.delete('/me/avatar', authenticate, async (req, res, next) => {
       await removeUpload(req.user.avatar_image_path);
       await one(`UPDATE users SET avatar_image_path = NULL WHERE id = $1 RETURNING id`, [req.user.id]);
     }
+    res.json({ data: publicUser(await loadUser(req.user.id)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Unlink the caller's own LINE account (also forgets the location chosen in LINE)
+router.delete('/me/line', authenticate, async (req, res, next) => {
+  try {
+    await one(
+      `UPDATE users SET line_user_id = NULL, line_location_id = NULL WHERE id = $1 RETURNING id`,
+      [req.user.id]
+    );
     res.json({ data: publicUser(await loadUser(req.user.id)) });
   } catch (err) {
     next(err);

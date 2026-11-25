@@ -71,3 +71,136 @@ test('verifySignature rejects a body that differs by one whitespace character', 
   const sig = sign(body, 'test-line-secret');
   assert.equal(line.verifySignature(Buffer.from('{"events": []}'), sig, 'test-line-secret'), false);
 });
+
+// ---------- account linking ----------
+const { AppError } = await import('../src/lib/errors.js');
+line.setLineApi({
+  verifyIdToken: async (t) => {
+    if (t === 'bad') throw new AppError(401, 'LINE_TOKEN_INVALID', 'x');
+    return { sub: t.replace('token-', ''), name: null };
+  }
+});
+
+async function lcall(path, { idToken, method = 'GET', body } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(idToken ? { 'x-line-id-token': idToken } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  return { status: res.status, data: await res.json().catch(() => null) };
+}
+
+const PASSWORD = 'password-1234';
+const mkUser = async (email) => {
+  const res = await call('/api/v1/auth/register', {
+    method: 'POST',
+    body: { email, password: PASSWORD, first_name: 'สุชาดา', last_name: 'อินทร' }
+  });
+  assert.equal(res.status, 201);
+  return { token: res.data.data.token, id: res.data.data.user.id, email };
+};
+const loginAdmin = async () =>
+  (await call('/api/v1/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@example.org', password: 'admin-password-123' }
+  })).data.data.token;
+const link = (idToken, email, password = PASSWORD) =>
+  lcall('/api/v1/line/link', { idToken, method: 'POST', body: { email, password } });
+
+test('line status: needs a valid ID token, reports unlinked', async () => {
+  assert.equal((await lcall('/api/v1/line/status')).status, 401);
+  const bad = await lcall('/api/v1/line/status', { idToken: 'bad' });
+  assert.equal(bad.status, 401);
+  assert.equal(bad.data.error.code, 'LINE_TOKEN_INVALID');
+  const ok = await lcall('/api/v1/line/status', { idToken: 'token-S0' });
+  assert.deepEqual(ok.data.data, { linked: false });
+});
+
+test('line link: success, status, idempotent, wrong password, inactive', async () => {
+  const u = await mkUser('link1@example.org');
+  const wrong = await link('token-L1', u.email, 'wrong-password-1');
+  assert.equal(wrong.status, 401);
+  assert.equal(wrong.data.error.code, 'INVALID_CREDENTIALS');
+  assert.deepEqual((await lcall('/api/v1/line/status', { idToken: 'token-L1' })).data.data, { linked: false });
+
+  const ok = await link('token-L1', u.email);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.data.data, { linked: true });
+  const st = (await lcall('/api/v1/line/status', { idToken: 'token-L1' })).data.data;
+  assert.equal(st.linked, true);
+  assert.equal(st.user.email, u.email);
+  assert.equal(st.user.team, null);
+  assert.equal(st.location, null);
+  assert.ok(!JSON.stringify(st).includes('L1'));
+
+  assert.equal((await link('token-L1', u.email)).status, 200);
+
+  const admin = await loginAdmin();
+  const off = await call(`/api/v1/users/${u.id}`, { token: admin, method: 'PATCH', body: { is_active: false } });
+  assert.equal(off.status, 200);
+  const inactive = await lcall('/api/v1/line/status', { idToken: 'token-L1' });
+  assert.equal(inactive.status, 403);
+  assert.equal(inactive.data.error.code, 'ACCOUNT_DISABLED');
+  const u2 = await mkUser('link-inactive@example.org');
+  await call(`/api/v1/users/${u2.id}`, { token: admin, method: 'PATCH', body: { is_active: false } });
+  assert.equal((await link('token-L9', u2.email)).status, 403);
+});
+
+test('line link: conflicts leave the existing binding untouched', async () => {
+  const a = await mkUser('conflict-a@example.org');
+  const b = await mkUser('conflict-b@example.org');
+  assert.equal((await link('token-C1', a.email)).status, 200);
+
+  const taken = await link('token-C1', b.email);
+  assert.equal(taken.status, 409);
+  assert.equal(taken.data.error.code, 'LINE_ALREADY_LINKED');
+  assert.equal((await call('/api/v1/auth/me', { token: a.token })).data.data.line_linked, true);
+  assert.equal((await call('/api/v1/auth/me', { token: b.token })).data.data.line_linked, false);
+
+  const other = await link('token-C2', a.email);
+  assert.equal(other.status, 409);
+  assert.equal(other.data.error.code, 'USER_ALREADY_LINKED');
+  assert.equal((await lcall('/api/v1/line/status', { idToken: 'token-C1' })).data.data.linked, true);
+});
+
+test('line_linked appears on /auth/me and /users, raw ids never do', async () => {
+  const u = await mkUser('flags@example.org');
+  await link('token-F1', u.email);
+  const me = await call('/api/v1/auth/me', { token: u.token });
+  assert.equal(me.data.data.line_linked, true);
+  const admin = await loginAdmin();
+  const list = await call('/api/v1/users?limit=100', { token: admin });
+  assert.equal(list.data.data.find((x) => x.id === u.id).line_linked, true);
+  for (const res of [me, list]) {
+    const text = JSON.stringify(res.data);
+    assert.ok(!text.includes('line_user_id') && !text.includes('line_location_id') && !text.includes('F1'));
+  }
+  const login = await call('/api/v1/auth/login', { method: 'POST', body: { email: u.email, password: PASSWORD } });
+  assert.equal(login.data.data.user.line_linked, true);
+});
+
+test('unlinking: self, admin, member forbidden, unknown id', async () => {
+  const u = await mkUser('unlink@example.org');
+  const v = await mkUser('unlink2@example.org');
+  await link('token-U1', u.email);
+  await link('token-U2', v.email);
+
+  const own = await call('/api/v1/auth/me/line', { token: u.token, method: 'DELETE' });
+  assert.equal(own.status, 200);
+  assert.equal(own.data.data.line_linked, false);
+  assert.equal((await lcall('/api/v1/line/status', { idToken: 'token-U1' })).data.data.linked, false);
+
+  assert.equal((await call(`/api/v1/users/${v.id}/line`, { token: u.token, method: 'DELETE' })).status, 403);
+  const admin = await loginAdmin();
+  const res = await call(`/api/v1/users/${v.id}/line`, { token: admin, method: 'DELETE' });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.data.line_linked, false);
+  const missing = await call('/api/v1/users/00000000-0000-0000-0000-000000000000/line', {
+    token: admin,
+    method: 'DELETE'
+  });
+  assert.equal(missing.status, 404);
+});

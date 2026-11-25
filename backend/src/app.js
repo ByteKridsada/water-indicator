@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { errorHandler } from './lib/errors.js';
 import { authenticate } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
+import lineRoutes from './routes/line.js';
 import teamRoutes from './routes/teams.js';
 import userRoutes from './routes/users.js';
 import locationRoutes from './routes/locations.js';
@@ -21,6 +22,9 @@ export function createApp() {
 
   // auth handles its own per-route access — register/login must stay public
   app.use('/api/v1/auth', authRoutes);
+
+  // LINE (LIFF) routes authenticate with the LINE ID token themselves, not the web JWT
+  app.use('/api/v1/line', lineRoutes);
 
   app.use('/api/v1/teams', authenticate, teamRoutes);
   app.use('/api/v1/users', authenticate, userRoutes);
