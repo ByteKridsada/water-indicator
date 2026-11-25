@@ -273,3 +273,301 @@ test('line locations: team scoping, q filter, selection and authorization', asyn
   assert.equal((await lcall('/api/v1/line/locations', { idToken: 'token-NOPE' })).data.error.code, 'LINE_NOT_LINKED');
   assert.equal((await put('token-NOPE', a1)).status, 403);
 });
+
+// ---------- webhook and bot ----------
+const fsp = await import('node:fs/promises');
+const nodePath = await import('node:path');
+const { flushWebhookWork } = await import('../src/routes/lineWebhook.js');
+const { one, many } = await import('../src/db.js');
+const { config } = await import('../src/config.js');
+
+const PNG_BYTES = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(64, 1)
+]);
+const UUID_PNG = /^[0-9a-f-]{36}\.png$/;
+
+// Fakes record every reply and download; tests override `content` to simulate failures
+const bot = { replies: [], downloads: [], content: async () => PNG_BYTES };
+const botApi = {
+  verifyIdToken: async (t) => {
+    if (t === 'bad') throw new AppError(401, 'LINE_TOKEN_INVALID', 'x');
+    return { sub: t.replace('token-', ''), name: null };
+  },
+  replyMessage: async (replyToken, texts) => {
+    bot.replies.push({ replyToken, texts });
+  },
+  downloadContent: async (id) => {
+    bot.downloads.push(id);
+    return bot.content(id);
+  }
+};
+// Installed in a before-hook so earlier tests keep their own fake
+test.before(() => line.setLineApi(botApi));
+function resetBot() {
+  bot.replies = [];
+  bot.downloads = [];
+  bot.content = async () => PNG_BYTES;
+}
+
+async function postWebhook(raw, signature = sign(raw, 'test-line-secret')) {
+  const res = await fetch(base + '/webhook/line', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(signature ? { 'x-line-signature': signature } : {}) },
+    body: raw
+  });
+  await flushWebhookWork();
+  return res;
+}
+
+let eventSeq = 0;
+const imageEvent = (lineUserId, messageId = `m-${++eventSeq}`, extra = {}) => ({
+  type: 'message',
+  replyToken: `rt-${messageId}`,
+  source: { type: 'user', userId: lineUserId },
+  message: { type: 'image', id: messageId },
+  ...extra
+});
+const textEvent = (lineUserId, text) => ({
+  type: 'message',
+  replyToken: `rt-t-${++eventSeq}`,
+  source: { type: 'user', userId: lineUserId },
+  message: { type: 'text', id: `t-${eventSeq}`, text }
+});
+// Reusable: posts a correctly signed webhook with the given events
+const postEvents = (events) => postWebhook(JSON.stringify({ destination: 'U0', events }));
+// Reusable: sends one signed image event from a LINE user and returns the stored images row (or null)
+async function postImageEvent(lineUserId, messageId = `m-${++eventSeq}`) {
+  const res = await postEvents([imageEvent(lineUserId, messageId)]);
+  return { res, messageId, row: await one(`SELECT * FROM images WHERE line_message_id = $1`, [messageId]) };
+}
+
+// Reusable: a team + location + member linked to LINE; select = false leaves no location chosen
+let cachedAdmin = null; // admin login is rate limited, so log in once
+async function setupLinked(tag, { team = true, select = true } = {}) {
+  const admin = (cachedAdmin ??= await loginAdmin());
+  let teamId = null;
+  let locationId = null;
+  const locationName = `จุด Bot ${tag}`;
+  if (team) {
+    teamId = (await call('/api/v1/teams', { token: admin, method: 'POST', body: { team_name: `ทีม Bot ${tag}` } })).data.data.id;
+    const loc = await call('/api/v1/locations', {
+      token: admin,
+      method: 'POST',
+      body: { team_id: teamId, location_name: locationName, latitude: 18.8, longitude: 99.0 }
+    });
+    locationId = loc.data.data.id;
+  }
+  const user = await mkUser(`bot-${tag}@example.org`);
+  if (team) await call(`/api/v1/users/${user.id}`, { token: admin, method: 'PATCH', body: { team_id: teamId } });
+  const lineUserId = `U-${tag}`;
+  assert.equal((await link(`token-${lineUserId}`, user.email)).status, 200);
+  if (select && team) {
+    const put = await lcall('/api/v1/line/location', {
+      idToken: `token-${lineUserId}`,
+      method: 'PUT',
+      body: { location_id: locationId }
+    });
+    assert.equal(put.status, 200);
+  }
+  return { admin, user, teamId, locationId, locationName, lineUserId };
+}
+const imageRows = () => many(`SELECT * FROM images`);
+const filesIn = async (locationId) => {
+  try {
+    return await fsp.readdir(nodePath.join(config.uploadDir, 'line-images', locationId));
+  } catch {
+    return [];
+  }
+};
+const allReplyText = () => bot.replies.map((r) => r.texts.join('\n')).join('\n');
+const silenceErrors = (t) => t.mock.method(console, 'error', () => {});
+
+test('webhook: missing or wrong signature -> 401, nothing happens', async () => {
+  resetBot();
+  const raw = JSON.stringify({ events: [imageEvent('U-nobody')] });
+  assert.equal((await postWebhook(raw, null)).status, 401);
+  assert.equal((await postWebhook(raw, sign(raw, 'wrong-secret'))).status, 401);
+  assert.equal(bot.replies.length, 0);
+  assert.equal(bot.downloads.length, 0);
+  assert.equal((await imageRows()).length, 0);
+});
+
+test('webhook: re-serialised body with the original signature -> 401', async () => {
+  resetBot();
+  const original = JSON.stringify({ events: [imageEvent('U-nobody')] });
+  const sig = sign(original, 'test-line-secret');
+  const reserialised = JSON.stringify(JSON.parse(original), null, 2);
+  assert.equal((await postWebhook(reserialised, sig)).status, 401);
+  assert.equal(bot.replies.length, 0);
+});
+
+test('webhook: malformed JSON with a valid signature -> 400', async () => {
+  const raw = '{not json';
+  assert.equal((await postWebhook(raw)).status, 400);
+});
+
+test('bot: unlinked sender gets link instructions, no download, no row', async () => {
+  resetBot();
+  const { res } = await postImageEvent('U-unlinked');
+  assert.equal(res.status, 200);
+  const text = allReplyText();
+  assert.ok(text.includes('ยังไม่ได้ผูกบัญชี'));
+  assert.ok(text.includes(line.liffUrl()));
+  assert.ok(text.includes('แล้วส่งรูปใหม่อีกครั้ง'));
+  assert.equal(bot.downloads.length, 0);
+  assert.equal((await imageRows()).length, 0);
+});
+
+test('bot: linked member without a team is told to contact the admin', async () => {
+  resetBot();
+  const s = await setupLinked('noteam', { team: false });
+  const { row } = await postImageEvent(s.lineUserId);
+  const text = allReplyText();
+  assert.ok(text.includes('ยังไม่ถูกกำหนดทีม') && text.includes('ติดต่อผู้ดูแลระบบ'));
+  assert.equal(row, null);
+  assert.equal(bot.downloads.length, 0);
+});
+
+test('bot: no selected location -> asked to choose one', async () => {
+  resetBot();
+  const s = await setupLinked('noloc', { select: false });
+  const { row } = await postImageEvent(s.lineUserId);
+  const text = allReplyText();
+  assert.ok(text.includes('ยังไม่ได้เลือกจุดตรวจวัด') && text.includes(line.liffUrl()));
+  assert.equal(row, null);
+  assert.equal(bot.downloads.length, 0);
+});
+
+test('bot: happy path stores the file and the row', async () => {
+  resetBot();
+  const s = await setupLinked('happy');
+  const { res, row, messageId } = await postImageEvent(s.lineUserId);
+  assert.equal(res.status, 200);
+  assert.ok(row);
+  assert.equal(row.location_id, s.locationId);
+  assert.equal(row.user_id, s.user.id);
+  assert.equal(row.line_user_id, s.lineUserId);
+  assert.equal(row.line_message_id, messageId);
+  assert.equal(row.status, 'received');
+  const hours = (new Date(row.expires_at) - new Date(row.received_at)) / 3600000;
+  assert.ok(hours > 23.9 && hours < 24.1, `hours=${hours}`);
+  const files = await filesIn(s.locationId);
+  assert.equal(files.length, 1);
+  assert.match(files[0], UUID_PNG);
+  assert.equal(row.file_path, nodePath.join('line-images', s.locationId, files[0]));
+  assert.ok(allReplyText().includes(`บันทึกรูปที่จุด ${s.locationName} แล้ว`));
+});
+
+test('bot: the same event delivered twice -> one row, one file', async () => {
+  resetBot();
+  const s = await setupLinked('dupe');
+  const first = await postImageEvent(s.lineUserId, 'dupe-msg');
+  const second = await postImageEvent(s.lineUserId, 'dupe-msg');
+  assert.equal(first.res.status, 200);
+  assert.equal(second.res.status, 200);
+  assert.equal((await many(`SELECT id FROM images WHERE line_message_id = 'dupe-msg'`)).length, 1);
+  assert.equal((await filesIn(s.locationId)).length, 1);
+  assert.equal(bot.downloads.length, 1);
+});
+
+test('bot: concurrent duplicate deliveries leave one row and one file', async () => {
+  resetBot();
+  const s = await setupLinked('race');
+  const ev = imageEvent(s.lineUserId, 'race-msg');
+  await Promise.all([postEvents([ev]), postEvents([ev])]);
+  assert.equal((await many(`SELECT id FROM images WHERE line_message_id = 'race-msg'`)).length, 1);
+  assert.equal((await filesIn(s.locationId)).length, 1);
+});
+
+test('bot: rights are re-checked on every photo', async () => {
+  resetBot();
+  const s = await setupLinked('rights');
+  const other = await setupLinked('rights-other');
+  // team changed so the remembered location is no longer theirs
+  await call(`/api/v1/users/${s.user.id}`, { token: s.admin, method: 'PATCH', body: { team_id: other.teamId } });
+  let r = await postImageEvent(s.lineUserId);
+  assert.equal(r.row, null);
+  assert.ok(allReplyText().includes('ยังไม่ได้เลือกจุดตรวจวัด'));
+
+  // restore, then deactivate
+  await call(`/api/v1/users/${s.user.id}`, { token: s.admin, method: 'PATCH', body: { team_id: s.teamId } });
+  assert.ok((await postImageEvent(s.lineUserId)).row);
+  resetBot();
+  await call(`/api/v1/users/${s.user.id}`, { token: s.admin, method: 'PATCH', body: { is_active: false } });
+  r = await postImageEvent(s.lineUserId);
+  assert.equal(r.row, null);
+  assert.ok(allReplyText().includes('บัญชีถูกระงับ'));
+  assert.equal(bot.downloads.length, 0);
+});
+
+test('bot: bad content stores nothing and the webhook still answers 200', async (t) => {
+  silenceErrors(t);
+  resetBot();
+  const s = await setupLinked('badcontent');
+
+  bot.content = async () => Buffer.from('this is plain text, definitely not an image');
+  let r = await postImageEvent(s.lineUserId);
+  assert.equal(r.res.status, 200);
+  assert.equal(r.row, null);
+  assert.ok(allReplyText().includes('บันทึกรูปไม่สำเร็จ'));
+
+  resetBot();
+  bot.content = async () => {
+    throw new Error('download failed');
+  };
+  r = await postImageEvent(s.lineUserId);
+  assert.equal(r.res.status, 200);
+  assert.equal(r.row, null);
+  assert.ok(allReplyText().includes('บันทึกรูปไม่สำเร็จ'));
+
+  resetBot();
+  bot.content = async () => Buffer.concat([PNG_BYTES, Buffer.alloc(config.maxUploadBytes)]);
+  r = await postImageEvent(s.lineUserId);
+  assert.equal(r.row, null);
+  assert.ok(allReplyText().includes('บันทึกรูปไม่สำเร็จ'));
+
+  assert.deepEqual(await filesIn(s.locationId), []);
+});
+
+test('bot: a failing reply call does not break processing', async (t) => {
+  silenceErrors(t);
+  resetBot();
+  const s = await setupLinked('replyfail');
+  const prev = bot.replies;
+  line.setLineApi({
+    ...botApi,
+    replyMessage: async () => {
+      throw new Error('reply down');
+    },
+  });
+  const { res, row } = await postImageEvent(s.lineUserId);
+  assert.equal(res.status, 200);
+  assert.ok(row);
+  assert.equal(prev.length, 0);
+  line.setLineApi(botApi);
+});
+
+test('bot: text messages and non-user sources', async () => {
+  resetBot();
+  const s = await setupLinked('text');
+  await postEvents([textEvent(s.lineUserId, ' เปลี่ยนจุด ')]);
+  assert.ok(allReplyText().includes('เลือกจุดตรวจวัดที่นี่') && allReplyText().includes(line.liffUrl()));
+
+  resetBot();
+  await postEvents([textEvent(s.lineUserId, 'สวัสดี')]);
+  assert.ok(allReplyText().includes('ส่งรูปได้เลย') && allReplyText().includes(s.locationName));
+
+  resetBot();
+  await postEvents([textEvent('U-stranger', 'สวัสดี')]);
+  assert.ok(allReplyText().includes(line.liffUrl()));
+
+  resetBot();
+  const before = (await imageRows()).length;
+  await postEvents([
+    { ...imageEvent(s.lineUserId, 'group-msg'), source: { type: 'group', groupId: 'G1', userId: s.lineUserId } }
+  ]);
+  assert.equal(bot.replies.length, 0);
+  assert.equal(bot.downloads.length, 0);
+  assert.equal((await imageRows()).length, before);
+});

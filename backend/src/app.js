@@ -5,6 +5,7 @@ import { errorHandler } from './lib/errors.js';
 import { authenticate } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
 import lineRoutes from './routes/line.js';
+import lineWebhook from './routes/lineWebhook.js';
 import teamRoutes from './routes/teams.js';
 import userRoutes from './routes/users.js';
 import locationRoutes from './routes/locations.js';
@@ -15,6 +16,8 @@ export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
+  // Must come before express.json: the webhook signature needs the exact raw bytes (no CORS needed, LINE is a server)
+  app.use('/webhook/line', lineWebhook);
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
