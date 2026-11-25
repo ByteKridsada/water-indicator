@@ -176,7 +176,12 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
           )}
 
           <div className="form-actions">
-            <button type="button" className="btn btn--quiet" onClick={() => dialogRef.current?.close()}>
+            <button
+              type="button"
+              className="btn btn--quiet"
+              disabled={resetBusy || lineBusy}
+              onClick={() => dialogRef.current?.close()}
+            >
               ยกเลิก
             </button>
             <button type="submit" className="btn btn--primary" disabled={!dirty || resetBusy || lineBusy}>
