@@ -56,3 +56,9 @@ export async function changePassword(currentPassword, newPassword) {
     new_password: newPassword,
   });
 }
+
+// Unlink the current user's LINE account; resolves to the updated user (line_linked: false).
+export async function unlinkMyLine() {
+  const { data } = await apiClient.delete('/auth/me/line');
+  return data.data;
+}

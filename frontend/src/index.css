@@ -1647,3 +1647,59 @@ fieldset {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* --- LINE status and photos --- */
+
+.line-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.photo-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 14px;
+}
+
+.photo-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.photo-tile__frame {
+  aspect-ratio: 1;
+  border-radius: 20px;
+  background: var(--teal-tint);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-tile__frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-tile__placeholder {
+  color: var(--teal-dark);
+  font-size: 13px;
+  padding: 8px;
+  text-align: center;
+}
+
+.photo-tile__meta {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

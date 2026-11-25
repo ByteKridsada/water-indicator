@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
-import { changePassword, deleteAvatar, updateMe, uploadAvatar } from '../api/auth.js';
+import { changePassword, deleteAvatar, unlinkMyLine, updateMe, uploadAvatar } from '../api/auth.js';
 import { listTeams } from '../api/teams.js';
 import { updateUser as updateUserAsAdmin } from '../api/users.js';
 import { UserAvatar } from '../components/UserAvatar.jsx';
@@ -338,6 +338,47 @@ function PasswordCard() {
   );
 }
 
+// LINE link status. Linking happens in LINE (the bot sends a link), so this card only shows
+// the state and lets the user unlink. `busy` ≈ an @State Bool that disables the button mid-request.
+function LineCard({ user, onUpdated }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleUnlink() {
+    if (!window.confirm('ยกเลิกการผูกบัญชี LINE? หลังจากนี้รูปที่ส่งทาง LINE จะไม่เข้าระบบจนกว่าจะผูกใหม่')) return;
+    setError('');
+    setBusy(true);
+    try {
+      onUpdated(await unlinkMyLine());
+    } catch (err) {
+      setError(err.message || 'ยกเลิกการผูกไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" style={{ gap: 16 }} aria-label="LINE">
+      <h2 className="card-title">LINE</h2>
+      {user.line_linked ? (
+        <div className="line-status">
+          <span className="pill pill--teal">ผูกแล้ว</span>
+          <button type="button" className="btn btn--outline btn--small" onClick={handleUnlink} disabled={busy}>
+            {busy ? 'กำลังยกเลิก...' : 'ยกเลิกการผูก'}
+          </button>
+        </div>
+      ) : (
+        <p className="hint">ยังไม่ได้ผูก — เปิดแชต LINE ของระบบแล้วส่งรูปหรือพิมพ์ข้อความ เพื่อรับลิงก์ผูกบัญชี</p>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function ProfilePage() {
   const { user, refresh, updateUser } = useAuth();
 
@@ -350,6 +391,7 @@ export function ProfilePage() {
       <PhotoCard user={user} onUpdated={updateUser} />
       <DetailsCard user={user} onUpdated={updateUser} />
       <TeamCard user={user} onSaved={refresh} />
+      <LineCard user={user} onUpdated={updateUser} />
       <PasswordCard />
     </div>
   );

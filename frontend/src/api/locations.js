@@ -49,3 +49,17 @@ export async function fetchLocationImageUrl(id) {
   const response = await apiClient.get(`/locations/${id}/image`, { responseType: 'blob' });
   return URL.createObjectURL(response.data);
 }
+
+// Photos received through LINE for one location (editors only). Resolves to { data, meta }.
+export async function listLocationImages(id, { page = 1, limit = 24 } = {}) {
+  const { data } = await apiClient.get(`/locations/${id}/images`, { params: { page, limit } });
+  return data;
+}
+
+// Same bearer-token problem as above; the server's file_url starts with "/api/v1", which
+// apiClient already adds as its baseURL, so strip it before requesting.
+export async function fetchLocationPhotoUrl(fileUrl) {
+  const path = fileUrl.replace(/^\/api\/v1/, '');
+  const response = await apiClient.get(path, { responseType: 'blob' });
+  return URL.createObjectURL(response.data);
+}

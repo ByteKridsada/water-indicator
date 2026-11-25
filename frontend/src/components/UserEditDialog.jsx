@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { updateUser } from '../api/users.js';
+import { unlinkUserLine, updateUser } from '../api/users.js';
 import { displayName, formatDate } from '../lib/format.js';
 import { ResetPasswordPanel } from './ResetPasswordPanel.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
@@ -16,6 +16,9 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   // true while the password-reset request is in flight (set by ResetPasswordPanel)
   const [resetBusy, setResetBusy] = useState(false);
+  // true while the LINE unlink request is in flight
+  const [lineBusy, setLineBusy] = useState(false);
+  const [lineError, setLineError] = useState('');
   const [error, setError] = useState('');
 
   // Open as a modal on mount ≈ presenting a .sheet in SwiftUI: the platform traps focus,
@@ -37,12 +40,12 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
 
   function handleCancel(e) {
     // Escape while a save or a password reset is in flight: keep the dialog open until it finishes
-    if (saving || resetBusy) e.preventDefault();
+    if (saving || resetBusy || lineBusy) e.preventDefault();
   }
 
   function handleBackdropClick(e) {
     // the dialog element has no padding, so a click whose target is the dialog itself hit the backdrop
-    if (e.target === dialogRef.current && !saving && !resetBusy) dialogRef.current.close();
+    if (e.target === dialogRef.current && !saving && !resetBusy && !lineBusy) dialogRef.current.close();
   }
 
   async function handleSubmit(e) {
@@ -66,6 +69,21 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
     } catch (err) {
       setError(err.message || 'บันทึกข้อมูลไม่สำเร็จ');
       setSaving(false);
+    }
+  }
+
+  // The unlink answers with the updated user row; the parent merges it, and `user` (looked up
+  // from the parent's list) then re-renders here as unlinked.
+  async function handleUnlinkLine() {
+    if (!window.confirm(`ยกเลิกการผูก LINE ของ ${displayName(user)}?`)) return;
+    setLineError('');
+    setLineBusy(true);
+    try {
+      onSaved(await unlinkUserLine(user.id));
+    } catch (err) {
+      setLineError(err.message || 'ยกเลิกการผูก LINE ไม่สำเร็จ');
+    } finally {
+      setLineBusy(false);
     }
   }
 
@@ -161,7 +179,7 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
             <button type="button" className="btn btn--quiet" onClick={() => dialogRef.current?.close()}>
               ยกเลิก
             </button>
-            <button type="submit" className="btn btn--primary" disabled={!dirty || resetBusy}>
+            <button type="submit" className="btn btn--primary" disabled={!dirty || resetBusy || lineBusy}>
               {saving ? 'กำลังบันทึก...' : 'บันทึก'}
             </button>
           </div>
@@ -169,7 +187,35 @@ export function UserEditDialog({ user, teams, onClose, onSaved }) {
       </form>
 
       {/* outside the edit form: it acts on its own and doesn't depend on Save/dirty state */}
-      <ResetPasswordPanel user={user} disabled={saving} onBusyChange={setResetBusy} />
+      <ResetPasswordPanel user={user} disabled={saving || lineBusy} onBusyChange={setResetBusy} />
+
+      <section className="dialog__section" aria-labelledby="user-edit-line-title">
+        <div className="dialog__section-body">
+          <h3 className="dialog__section-title" id="user-edit-line-title">
+            LINE
+          </h3>
+          {user.line_linked ? (
+            <div className="line-status">
+              <span className="pill pill--teal">ผูกแล้ว</span>
+              <button
+                type="button"
+                className="btn btn--outline btn--small"
+                disabled={saving || resetBusy || lineBusy}
+                onClick={handleUnlinkLine}
+              >
+                {lineBusy ? 'กำลังยกเลิก...' : 'ยกเลิกการผูก LINE'}
+              </button>
+            </div>
+          ) : (
+            <p className="dialog__sub">ยังไม่ได้ผูกบัญชี LINE</p>
+          )}
+          {lineError && (
+            <p className="form-error" role="alert">
+              {lineError}
+            </p>
+          )}
+        </div>
+      </section>
     </dialog>
   );
 }

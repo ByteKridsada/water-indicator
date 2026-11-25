@@ -33,3 +33,9 @@ export async function resetUserPassword(id) {
   const { data } = await apiClient.post(`/users/${id}/reset-password`);
   return data.data.temporary_password;
 }
+
+// Admin-only: unlink someone's LINE account; resolves to the updated user row.
+export async function unlinkUserLine(id) {
+  const { data } = await apiClient.delete(`/users/${id}/line`);
+  return data.data;
+}

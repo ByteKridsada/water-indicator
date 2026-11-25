@@ -10,6 +10,7 @@ import {
   updateLocation,
   uploadLocationImage,
 } from '../api/locations.js';
+import { LineImagesCard } from '../components/LineImagesCard.jsx';
 import { LocationPicker } from '../components/LocationPicker.jsx';
 import { ReadingForm } from '../components/ReadingForm.jsx';
 import { IconChevronLeft, IconImage, IconUpload } from '../components/icons.jsx';
@@ -247,6 +248,8 @@ export function LocationFormPage() {
                 onUpload={handleImageUpload}
                 onDelete={handleImageDelete}
               />
+
+              {isEdit && canEdit && <LineImagesCard locationId={id} />}
             </div>
 
             <section className="card">
