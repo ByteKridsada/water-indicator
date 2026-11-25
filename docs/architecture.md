@@ -68,24 +68,24 @@ sequenceDiagram
     U->>L: ส่งรูปภาพ
     L->>W: POST /webhook/line (event: message/image)
     W->>L: GET content (image binary) ด้วย messageId
-    W->>D: หา location จาก locations.line_user_id (ถ้าไม่พบ -> ปฏิเสธ/แจ้งให้ลงทะเบียนก่อน)
+    W->>D: หา user จาก users.line_user_id แล้วใช้ users.line_location_id เป็นจุดปลายทาง (ถ้าไม่พบ/ยังไม่เลือกจุด -> reply ลิงก์ LIFF ให้ผูกบัญชีและเลือกจุด)
     W->>S: บันทึกไฟล์ /uploads/{locationId}/{yyyy-mm-dd}/{imageId}.jpg
-    W->>D: insert images(location_id, line_user_id, file_path, received_at, expires_at=+24h)
-    W->>A: ส่งภาพไปแปลผล
+    W->>D: insert images(location_id, line_user_id, user_id, line_message_id, file_path, received_at, expires_at=+24h)
+    W->>A: ส่งภาพไปแปลผล (ยังไม่ implement)
     A->>D: insert ai_image_results + indicator_readings (source='ai')
-    Note over D,S: Cron ทุกชั่วโมง: หา images ที่ expires_at < now() และยังไม่ถูกลบ -> ลบไฟล์จริง, อัปเดต status='deleted', เก็บ row/ผลไว้ใน DB ต่อ
+    Note over D,S: Cron ทุกชั่วโมง (ยังไม่ implement): หา images ที่ expires_at < now() และยังไม่ถูกลบ -> ลบไฟล์จริง, อัปเดต status='deleted', เก็บ row/ผลไว้ใน DB ต่อ
 ```
 
 ## 4. Users vs. Locations vs. Teams — ทำไมต้องแยกเส้นทางกัน
 
-ข้อมูลจุดตรวจวัด (`locations`) ถูกส่งเข้ามาผ่าน LINE OA โดย**ใครก็ได้** ไม่จำเป็นต้องมีบัญชีผู้ใช้บนเว็บ (`users`) จึงออกแบบให้:
+ข้อมูลจุดตรวจวัด (`locations`) กับผู้ใช้เว็บ (`users`) ออกแบบให้เป็นตารางอิสระจากกัน (ตั้งแต่ 2026-11-25 รูปจาก LINE ต้องส่งโดยผู้ใช้ที่ผูก LINE กับบัญชีเว็บแล้ว ดูด้านล่าง):
 
 - `users` และ `locations` เป็นตารางอิสระจากกัน ไม่มี 1:1 บังคับ
 - **`teams` ผูกกับทั้ง `users` และ `locations` แยกเส้นทางกัน ไม่ไหลผ่านกัน:**
   - `locations.team_id` (nullable) — บอก "ทีม" ของหมุดนั้นสำหรับแสดงผลบนแผนที่/popup โดยตรง เพราะ TOR ข้อ 2.2 กำหนดให้ popup ต้องโชว์ชื่อทีมของ**ทุกหมุด** แม้หมุดนั้นไม่มี user ผูกอยู่เลยก็ต้องรู้ทีมได้ — ถ้าให้ team ไหลผ่าน `users` (`users→teams`, `locations→users`) หมุดที่ไม่มี user จะไม่มีทางรู้ทีม เพราะ FK chain ขาดตอน
   - `users.team_id` (nullable — สมัครก่อน แอดมินกำหนดทีมทีหลัง) — ใช้กำหนด**สิทธิ์แก้ไข**: member คนไหนก็ได้ในทีมเดียวกันแก้ไข location ที่ `team_id` ตรงกันได้ทั้งหมด ไม่ผูกกับ "เจ้าของคนเดียว"
 - `locations.created_by_user_id` (nullable, ไม่ unique) — เก็บไว้เป็น **audit** เฉยๆ ว่า user คนไหน (ถ้ามี) เป็นผู้ลงทะเบียน/แก้ไขจุดนี้ล่าสุดทางเว็บ ไม่ใช่ตัวตัดสินสิทธิ์
-- การจับคู่รูปที่ส่งมาจาก LINE เข้ากับ location ที่ถูกต้อง ใช้ `locations.line_user_id` (ผูกไว้ล่วงหน้าต่อจุด) เป็น key — **ไม่เกี่ยวกับ `users` เลย**
+- การจับคู่รูปจาก LINE เข้ากับ location (ข้อตัดสินช่วงทดลอง 2026-11-25): LINE ผูกกับ **user** ผ่าน `users.line_user_id` และ user เลือกจุดปลายทางผ่านหน้า LIFF เก็บที่ `users.line_location_id` — `locations` ไม่มีคอลัมน์ LINE แล้ว · ผู้สมัครผ่าน LIFF ไม่มีทีมจนกว่าแอดมินกำหนด จึงยังส่งรูปไม่ได้ · รูปที่ส่งต้องผ่าน `canEditLocation` ของจุดที่เลือก
 
 ```
 teams ──o{ users           (สิทธิ์แก้ไข: users.team_id = locations.team_id)
@@ -95,7 +95,7 @@ users ──o{ locations       (audit เท่านั้น: created_by_user_
 
 ## 5. Data Retention
 
-- ไฟล์รูปต้นฉบับ (`images.file_path`) เก็บไว้สูงสุด **24 ชั่วโมง** หลังจากนั้น cron job จะลบไฟล์จริงออกจาก disk และตั้ง `images.status = 'deleted'`, `images.file_path = NULL`
+- (ออกแบบไว้ — **ยังไม่ implement** ตอนนี้รูปจาก LINE อยู่บน disk และใน `images` ต่อไปจนกว่า job นี้จะมี) ไฟล์รูปต้นฉบับ (`images.file_path`) เก็บไว้สูงสุด **24 ชั่วโมง** หลังจากนั้น cron job จะลบไฟล์จริงออกจาก disk และตั้ง `images.status = 'deleted'`, `images.file_path = NULL`
 - ผลการแปลผล (`ai_image_results`, `indicator_readings`) **ไม่ถูกลบ** ยังคงอยู่เพื่อใช้แสดงผลบนแผนที่/กราฟ
 
 ## 6. Role & Access

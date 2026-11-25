@@ -8,7 +8,7 @@ Base path: `/api/v1` · Content-Type: `application/json` · เวลาเป�
 ## 1. ข้อตกลงร่วม (Conventions)
 
 ### Authentication
-JWT ส่งผ่าน header `Authorization: Bearer <token>` ทุก endpoint ยกเว้น `/auth/register`, `/auth/login` และ `/webhook/line` (ซึ่งยืนยันตัวตนด้วย LINE signature แทน)
+JWT ส่งผ่าน header `Authorization: Bearer <token>` ทุก endpoint ยกเว้น `/auth/register`, `/auth/login`, `/webhook/line` (ยืนยันตัวตนด้วย LINE signature แทน) และ `/line/*` (หน้า LIFF ยืนยันตัวตนด้วย LINE ID token ใน header `X-Line-Id-Token` แทน JWT ของเว็บ)
 
 ### Authorization — กฎเดียวที่ใช้ทั้งระบบ
 
@@ -152,7 +152,6 @@ Query parameters:
       "longitude": 98.9847,
       "meta_data_1": "แม่น้ำ",
       "avatar_image_url": "/api/v1/locations/uuid/image",
-      "line_linked": true,
       "latest_readings": [
         { "indicator_type": { "code": "ph", "name": "ค่าความเป็นกรด-ด่าง (pH)", "unit": null },
           "value": 7.4, "measured_at": "2026-10-25T10:24:00+07:00", "source": "ai" },
@@ -166,7 +165,7 @@ Query parameters:
 }
 ```
 
-หมายเหตุ: ส่ง `line_linked` เป็น boolean แทนการส่ง `line_user_id` ดิบออกไป — LINE User ID เป็นข้อมูลระบุตัวบุคคล ไม่ควรหลุดไปอยู่ใน payload ของหน้าแผนที่ที่ทุกคนที่ login เห็น (ส่งค่าจริงเฉพาะใน `GET /locations/:id` ให้ผู้ที่ `canEditLocation` ผ่าน)
+หมายเหตุ: การผูก LINE ย้ายจาก location ไปอยู่ที่ **ผู้ใช้ (`users`)** แล้ว (ตัดสินใจ 2026-11-25) ตาราง `locations` ไม่มี `line_user_id` อีก จึงไม่มีฟิลด์ LINE ใน payload ของ location · `line_user_id` ดิบ **ไม่ถูกส่งออกจาก endpoint ใดเลย** ฝั่งผู้ใช้ (`/auth/me`, `/users`) ส่งเฉพาะ boolean `line_linked`
 
 ### POST /locations
 
@@ -176,12 +175,11 @@ Query parameters:
   "location_name": "ท่าน้ำบ้านดง",
   "latitude": 18.7904,
   "longitude": 98.9847,
-  "meta_data_1": "แม่น้ำ",
-  "line_user_id": "U4af498..."  // optional
+  "meta_data_1": "แม่น้ำ"
 }
 ```
 
-Validation: `latitude` ต้องอยู่ใน −90..90, `longitude` −180..180 (ตรงกับ CHECK constraint ใน DB — ตรวจทั้งสองชั้น) · `line_user_id` ซ้ำกับจุดอื่น -> 409
+Validation: `latitude` ต้องอยู่ใน −90..90, `longitude` −180..180 (ตรงกับ CHECK constraint ใน DB — ตรวจทั้งสองชั้น)
 
 Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่รับจาก client**
 
@@ -242,19 +240,47 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 
 | Method | Path | สิทธิ์ | หมายเหตุ |
 |---|---|---|---|
-| GET | `/locations/:id/images` | authenticated | รายการ record ภาพ + สถานะ |
+| GET | `/locations/:id/images` | `canEditLocation` | รายการ record ภาพ (ไม่รวม `status='deleted'`), `?page=&limit=` · ไม่ส่ง `line_user_id` ออก ส่ง `uploaded_by` (ชื่อ-นามสกุล) แทน |
 | GET | `/images/:id/file` | `canEditLocation` | ไฟล์ต้นฉบับ — **410 Gone** ถ้าถูกลบตาม retention แล้ว |
-| GET | `/images/:id/ai-result` | authenticated | ผลแปลผล AI (อยู่ถาวร แม้ไฟล์ถูกลบ) |
+| GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ผลแปลผล AI (อยู่ถาวร แม้ไฟล์ถูกลบ) |
 
 **ไม่มี POST** — ภาพการตรวจวัดเข้าระบบทาง LINE webhook ทางเดียวตาม TOR ข้อ 2.3 (`POST /locations/:id/image` ในข้อ 5 เป็นรูปหมุดบนแผนที่ คนละเรื่องกัน)
 
 ไฟล์ถูกเสิร์ฟผ่าน endpoint นี้เท่านั้น **ไม่ expose โฟลเดอร์ `/uploads` เป็น static path** — ไม่งั้นใครเดา path ถูกก็ดูภาพของจุดอื่นได้โดยไม่ผ่านการตรวจสิทธิ์
 
-ตาราง `images` มี `user_id` (nullable) อยู่คู่กับ `line_user_id` — บันทึกว่าภาพเป็นของบัญชีเว็บคนไหน ถ้าผู้ส่งมีบัญชี ส่วน `line_user_id` ยังเก็บไว้ตามที่ LINE ส่งมาเสมอ · วิธีเลือก `location_id` ให้ภาพแต่ละภาพยังไม่สรุป (ผูกกับข้อ 11 เรื่องการผูก LINE)
+ตาราง `images` มี `user_id` (nullable) อยู่คู่กับ `line_user_id` — `user_id` คือบัญชีเว็บของผู้ส่ง ส่วน `line_user_id` เก็บค่าที่ LINE ส่งมา ณ เวลานั้นไว้เป็น audit · `location_id` คือจุดที่ผู้ส่งเลือกไว้ในหน้า LIFF (`users.line_location_id`) ณ เวลาที่ส่งรูป
 
 ---
 
-## 9. LINE Webhook
+## 9. LINE: การผูกบัญชี (LIFF) และ Webhook
+
+### การตัดสินใจสำหรับช่วงทดลอง (2026-11-25)
+
+LINE ผูกกับ **ผู้ใช้เว็บ (`users.line_user_id`)** ไม่ผูกกับ location รูปที่ส่งเข้ามาไปที่ location ที่ผู้ใช้เลือกไว้ในหน้า LIFF (`users.line_location_id`) · ผู้ที่สมัครผ่าน LIFF จะยังไม่มีทีมจนกว่าแอดมินกำหนดให้ · เจ้าของบัญชีและแอดมินยกเลิกการผูกได้ นี่เป็นข้อตัดสินใจสำหรับช่วงทดลอง **ไม่ใช่คำตอบสุดท้ายของ TOR**
+
+### 9.1 LIFF endpoints (`/api/v1/line/*`)
+
+ใช้ header `X-Line-Id-Token: <LIFF ID token>` แทน `Authorization` — server ตรวจ token กับ LINE (ใช้ `LINE_LOGIN_CHANNEL_ID`) แล้วใช้ `sub` เป็น LINE user id
+
+| Method | Path | สิทธิ์ | หมายเหตุ |
+|---|---|---|---|
+| GET | `/line/status` | ID token | `{ linked: false }` หรือ `{ linked: true, user, location }` · ไม่ต้องผูกก่อน |
+| POST | `/line/link` | ID token | body `{ email, password }` ตรวจรหัสผ่านแบบเดียวกับ `/auth/login` (rate limit 10 ครั้ง) · 409 `LINE_ALREADY_LINKED` / `USER_ALREADY_LINKED` ถ้าฝั่งใดผูกอยู่แล้ว |
+| GET | `/line/locations` | ID token + ผูกแล้ว | `?q=` ค้นชื่อ · admin เห็นทุกจุด, member เห็นเฉพาะทีมตน, ไม่มีทีม -> รายการว่าง · สูงสุด 100 รายการ · ส่ง `current_location_id` มาด้วย |
+| PUT | `/line/location` | ID token + ผูกแล้ว | `{ location_id }` · ต้องผ่าน `canEditLocation` (403 ถ้าไม่ผ่าน) |
+
+ยังไม่ผูก -> 403 `LINE_NOT_LINKED` · token ไม่ถูกต้อง -> 401 `LINE_TOKEN_INVALID` · บัญชีถูกระงับ -> 403 `ACCOUNT_DISABLED`
+
+ยกเลิกการผูก (ล้างทั้ง `line_user_id` และ `line_location_id`):
+
+| Method | Path | สิทธิ์ |
+|---|---|---|
+| DELETE | `/auth/me/line` | เจ้าของบัญชี |
+| DELETE | `/users/:id/line` | admin |
+
+`line_user_id` ไม่ถูกส่งออกจาก endpoint ใดเลย — ผู้ใช้ (`/auth/me`, `/users`) เห็นเฉพาะ `line_linked`
+
+### 9.2 Webhook
 
 ```
 POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้ JWT)
@@ -262,19 +288,21 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
 
 ลำดับการทำงาน:
 
-1. **ตรวจ `X-Line-Signature` ก่อนทำอย่างอื่นทั้งสิ้น** — HMAC-SHA256 ของ **raw request body** ด้วย channel secret ไม่ตรง -> 401 ทันที (ต้องเก็บ raw body ไว้ก่อน parse JSON ไม่งั้นลายเซ็นจะไม่ตรง)
+1. **ตรวจ `X-Line-Signature` ก่อนทำอย่างอื่นทั้งสิ้น** — HMAC-SHA256 ของ **raw request body** ด้วย channel secret ไม่ตรง -> 401 ทันที (route นี้ mount ก่อน `express.json` เพื่อให้ได้ raw body)
 2. ตอบ **200 ทันที** แล้วประมวลผลแบบ async — LINE มี timeout สั้นและจะ retry ถ้าตอบช้า
-3. สำหรับแต่ละ event ที่เป็น `message` + `type: image`:
-   - idempotency: ถ้า `line_message_id` มีใน DB แล้ว -> ข้าม (ป้องกัน LINE retry บันทึกซ้ำ · มี UNIQUE constraint รองรับอยู่)
-   - หา location จาก `locations.line_user_id` = `event.source.userId`
-     - **ไม่พบ** -> reply ข้อความแจ้งให้ลงทะเบียนจุดก่อน แล้วไม่บันทึกภาพ
-   - ดาวน์โหลดไฟล์ด้วย `GET /v2/bot/message/{messageId}/content`
-   - เซฟที่ `/uploads/{locationId}/{yyyy-mm-dd}/{imageId}.jpg`
-   - insert `images` (`status='received'`, `expires_at = received_at + 24h`)
-   - ส่งเข้าคิวแปลผล AI -> insert `ai_image_results` + `indicator_readings` (`source='ai'`) -> `status='processed'`
-   - แปลผลล้มเหลว -> `status='failed'` และเก็บ error ไว้ใน `ai_image_results.raw_response`
+3. รองรับเฉพาะ event `message` จากแชตส่วนตัว (`source.type = 'user'`):
+   - **ข้อความ "เปลี่ยนจุด"** -> reply ลิงก์ LIFF เพื่อเลือกจุดใหม่
+   - **ข้อความอื่น** -> reply คำแนะนำ (ยังไม่ผูกบัญชี / จุดที่เลือกอยู่ / ยังไม่ได้เลือกจุด)
+   - **รูปภาพ:**
+     - หาผู้ใช้จาก `users.line_user_id = event.source.userId` · ไม่พบ -> reply ลิงก์ผูกบัญชี (รูปที่ส่งก่อนผูกบัญชีถูกทิ้ง ต้องส่งใหม่)
+     - บัญชีถูกระงับ / member ไม่มีทีม / ยังไม่ได้เลือกจุด / จุดที่เลือกแก้ไขไม่ได้แล้ว (`canEditLocation` ไม่ผ่าน) -> reply แจ้งเหตุผล ไม่บันทึก
+     - idempotency: ถ้า `line_message_id` มีใน DB แล้ว -> ข้ามเงียบๆ (LINE retry)
+     - ดาวน์โหลดไฟล์ด้วย `GET /v2/bot/message/{messageId}/content`, ตรวจชนิดจาก magic bytes และขนาด, เซฟด้วยชื่อ UUID
+     - insert `images` (`status='received'`, `expires_at = now() + 24h`) แล้ว reply "บันทึกรูปที่จุด … แล้ว"
+     - ล้มเหลว -> reply "บันทึกรูปไม่สำเร็จ กรุณาลองส่งรูปใหม่อีกครั้ง" (ลบไฟล์ที่เซฟไปแล้ว)
+   - **ยังไม่ทำ:** ส่งเข้าคิวแปลผล AI (`ai_image_results`, `indicator_readings` ที่ `source='ai'`)
 
-> **ขั้นตอน "หา location จาก line_user_id" ยังขึ้นกับคำถามที่ยังไม่ confirm** — ดูข้อ 11
+วิธีตั้งค่า LINE Developers และรายการทดสอบ: [docs/line-setup.md](line-setup.md)
 
 ---
 
@@ -302,7 +330,7 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
 | # | คำถาม | กระทบอะไรใน spec นี้ |
 |---|---|---|
 | 1 | **Meta Data 1 เก็บอะไร** และมีตัวเลือกจำกัดหรือกรอกเสรี | ถ้ามีตัวเลือกจำกัด `meta_data_1` ควรเป็น enum/lookup + validate ที่ API (400 ถ้าค่าไม่อยู่ในชุด) ตอนนี้เป็น free text |
-| 2 | **การผูก `line_user_id` เข้ากับ location ทำตอนไหน/โดยใคร** | ข้อ 9 ขั้นที่ 3 — ถ้าให้ผู้ส่งเลือก location เองตอนส่ง (LIFF) ต้องเพิ่ม endpoint ผูกบัญชี และ `images.location_id` อาจต้องมีสถานะ "รอจับคู่" |
+| 2 | ~~การผูก LINE เข้ากับ location~~ **ตัดสินสำหรับช่วงทดลองแล้ว (2026-11-25)** | LINE ผูกกับผู้ใช้เว็บ ไม่ใช่ location · ผู้ส่งเลือกจุดเองผ่าน LIFF · ผู้สมัครผ่าน LIFF ไม่มีทีมจนกว่าแอดมินกำหนด · เจ้าของและแอดมินยกเลิกการผูกได้ — ดูข้อ 9 · เป็นข้อตัดสินช่วงทดลอง ยังไม่ใช่คำตอบสุดท้ายของ TOR |
 | 3 | **เกณฑ์มาตรฐานคุณภาพน้ำ** (ปกติ/เฝ้าระวัง/เกินมาตรฐาน) | ยังไม่ใส่ field `status` ใน response ของ `/locations` เพราะไม่มีเกณฑ์จริง — **ไม่ควรคิดเกณฑ์เอง** เพราะเป็นข้อมูลที่ผู้ใช้จะนำไปตัดสินใจ |
 | 4 | **แผนที่ต้องเปิดให้คนทั่วไปดูได้โดยไม่ login หรือไม่** | ตอนนี้ `GET /locations` ต้อง authenticate ถ้าต้องเปิด public ต้องแยก endpoint สาธารณะที่ตัดข้อมูลส่วนบุคคลออก (ชื่อสมาชิก, LINE, email) |
 
@@ -316,5 +344,6 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
 - [ ] rate limit `/auth/login` (ป้องกัน brute force)
 - [ ] อัปโหลดรูป: ตรวจชนิดไฟล์จาก magic bytes ไม่ใช่แค่นามสกุล/`Content-Type`, จำกัดขนาด (เช่น 5MB -> 413), สร้างชื่อไฟล์เองด้วย UUID ไม่ใช้ชื่อที่ client ส่งมา (ป้องกัน path traversal)
 - [ ] ไฟล์ทั้งหมดเสิร์ฟผ่าน API ที่ตรวจสิทธิ์ ไม่ใช่ static directory
-- [ ] ไม่ส่ง `line_user_id` ใน list endpoint (ดูข้อ 5)
+- [ ] ไม่ส่ง `line_user_id` ดิบออกจาก endpoint ใดเลย ส่งเฉพาะ boolean `line_linked` (ดูข้อ 9)
+- [ ] route `/line/*` ตรวจ LINE ID token ทุกครั้ง และ `/line/link` มี rate limit
 - [ ] ใช้ parameterized query / ORM ทุกจุด (ค่าที่มาจาก `q`, `bbox` ไปอยู่ใน SQL)

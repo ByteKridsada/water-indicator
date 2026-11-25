@@ -34,9 +34,9 @@ npm run lint
 - Ask before assuming when a requirement is ambiguous. Don't pick a default silently.
 - Don't invent answers to these open requirements (`docs/api-spec.md` §11):
   1. What Meta Data 1 stores (free text for now)
-  2. How `line_user_id` gets bound to a location (blocks the LINE webhook)
-  3. Water-quality thresholds (no status field or threshold lines until these exist)
-  4. Whether the map is public (authentication required for now)
+  2. Water-quality thresholds (no status field or threshold lines until these exist)
+  3. Whether the map is public (authentication required for now)
+- LINE binding was decided for the trial on 2026-11-25 (not a final TOR answer): LINE binds to a web user (`users.line_user_id`), photos go to the location that user chose in LIFF (`users.line_location_id`), new LIFF registrants have no team until an admin assigns one, owner and admin can unlink.
 - Write code comments, `console.*` output and thrown `Error` messages in English.
 - Keep API error messages returned to clients and all UI text in Thai.
 - Keep the owner's explanatory comments in the code, including the ones comparing React to Swift/iOS concepts.
@@ -45,7 +45,7 @@ npm run lint
 
 - Authorization lives in one rule, `canEditLocation` in `backend/src/lib/authz.js`: admins can edit everything, and members can edit locations in their own team. Edit rights never come from `created_by_user_id`, which is audit-only.
 - The server sets `role`, `team_id` at registration, `created_by_user_id` and reading `source`. Never accept them from the client where the route assigns them.
-- Only return raw `line_user_id` to users who pass `canEditLocation`; list responses expose the boolean `line_linked`.
+- Never return raw `line_user_id` from any endpoint; expose the boolean `line_linked` instead.
 - Detect upload types from magic bytes, generate filenames with UUIDs, and serve files through authenticated routes, never a static directory.
 - Use parameterized SQL only. Go through `backend/src/db.js`, which supports both `pg` and PGlite.
 - Tests run on PGlite, so SQL must work on both engines. PGlite is PostgreSQL 18 while `docker-compose.yml` runs 16; error codes can differ between them (RESTRICT violations are `23001` on 18, `23503` on 16).
@@ -54,7 +54,8 @@ npm run lint
 
 - `schema.sql` describes the latest schema and is applied only to an empty database. Existing databases get changes from `db/migrations/NNN_*.sql`, which `migrate.js` runs once each and records in `schema_migrations`. For a schema change, edit `schema.sql` and add a new idempotent migration file (`ADD COLUMN IF NOT EXISTS` and the like). Docker runs migrations on every `docker compose up`.
 - Locations have no member name: the responsible party shown is the location's team. Users have `first_name`/`last_name` (required at registration, null on older accounts) and a profile image served through authenticated routes.
-- `docs/api-spec.md` is the design, not the current state. Not implemented yet: the LINE webhook, AI image interpretation, the 24-hour retention job and the `/images` routes (§8–10).
+- `docs/api-spec.md` is the design, not the current state. Not implemented yet: AI image interpretation, the 24-hour retention job (until it exists, LINE photos stay on disk and in `images`) and `GET /images/:id/ai-result`.
+- LIFF routes (`/api/v1/line/*`) authenticate with the LINE ID token in header `X-Line-Id-Token`, not the web JWT; the frontend marks those calls with the `skipAuth` request flag. The webhook (`/webhook/line`) is mounted before `express.json` because the signature needs the raw body, and nginx forwards `/webhook/`. `VITE_LIFF_ID` is a build-time arg (rebuild `web` after changing `LIFF_ID`). Setup and the manual test checklist are in `docs/line-setup.md`.
 - `<img src>` can't send the bearer token, so load protected images through `fetchLocationImageUrl`.
 
 ## Frontend conventions
