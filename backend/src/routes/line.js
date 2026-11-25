@@ -1,7 +1,9 @@
 import { Router } from 'express';
-import { one } from '../db.js';
-import { AppError } from '../lib/errors.js';
-import { loadLineUser, requireLineIdentity } from '../middleware/liffAuth.js';
+import { z } from 'zod';
+import { many, one } from '../db.js';
+import { assertCanEditLocation } from '../lib/authz.js';
+import { AppError, notFound } from '../lib/errors.js';
+import { loadLineUser, requireLineIdentity, requireLineUser } from '../middleware/liffAuth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { verifyCredentials } from './auth.js';
 
@@ -73,6 +75,57 @@ router.post('/link', rateLimit({ max: 10 }), requireLineIdentity, async (req, re
       if (!updated) throw alreadyLinked;
     }
     res.json({ data: { linked: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const locationsQuery = z.object({ q: z.string().trim().max(100).optional() });
+
+// Locations the caller may pick: admins see all, members only their team's, a member without a team none.
+router.get('/locations', requireLineUser, async (req, res, next) => {
+  try {
+    const { q } = locationsQuery.parse(req.query);
+    const user = req.user;
+    let rows = [];
+    if (user.role === 'admin' || user.team_id) {
+      const params = [];
+      const where = [];
+      if (user.role !== 'admin') {
+        params.push(user.team_id);
+        where.push(`team_id = $${params.length}`);
+      }
+      if (q) {
+        // escape LIKE wildcards so the user's literal %, _ and \ match themselves
+        params.push(`%${q.replace(/[\\%_]/g, '\\$&')}%`);
+        where.push(`location_name ILIKE $${params.length} ESCAPE '\\'`);
+      }
+      rows = await many(
+        `SELECT id, location_name FROM locations
+          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+          ORDER BY location_name, id LIMIT 100`,
+        params
+      );
+    }
+    res.json({
+      data: rows.map((r) => ({ id: r.id, location_name: r.location_name })),
+      current_location_id: user.line_location_id ?? null
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const selectBody = z.object({ location_id: z.string().uuid() });
+
+router.put('/location', requireLineUser, async (req, res, next) => {
+  try {
+    const { location_id } = selectBody.parse(req.body);
+    const location = await one(`SELECT id, location_name, team_id FROM locations WHERE id = $1`, [location_id]);
+    if (!location) throw notFound('ไม่พบจุดตรวจวัดนี้');
+    assertCanEditLocation(req.user, location);
+    await one(`UPDATE users SET line_location_id = $1 WHERE id = $2 RETURNING id`, [location.id, req.user.id]);
+    res.json({ data: { id: location.id, location_name: location.location_name } });
   } catch (err) {
     next(err);
   }

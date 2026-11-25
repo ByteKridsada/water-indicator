@@ -204,3 +204,72 @@ test('unlinking: self, admin, member forbidden, unknown id', async () => {
   });
   assert.equal(missing.status, 404);
 });
+
+// ---------- location selection ----------
+test('line locations: team scoping, q filter, selection and authorization', async () => {
+  const admin = await loginAdmin();
+  const mkTeam = async (name) =>
+    (await call('/api/v1/teams', { token: admin, method: 'POST', body: { team_name: name } })).data.data.id;
+  const mkLoc = async (team_id, location_name) => {
+    const res = await call('/api/v1/locations', {
+      token: admin,
+      method: 'POST',
+      body: { team_id, location_name, latitude: 18.8, longitude: 99.0 }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    return res.data.data.id;
+  };
+  const teamA = await mkTeam('ทีม LIFF A');
+  const teamB = await mkTeam('ทีม LIFF B');
+  const a1 = await mkLoc(teamA, 'LQ ท่าน้ำ 100%');
+  await mkLoc(teamA, 'LQ สะพาน');
+  const b1 = await mkLoc(teamB, 'LQ ฝาย');
+
+  const member = await mkUser('liff-member@example.org');
+  await call(`/api/v1/users/${member.id}`, { token: admin, method: 'PATCH', body: { team_id: teamA } });
+  const noTeam = await mkUser('liff-noteam@example.org');
+  await link('token-LM', member.email);
+  await link('token-LN', noTeam.email);
+
+  const list = await lcall('/api/v1/line/locations', { idToken: 'token-LM' });
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.data.data.map((l) => l.location_name), ['LQ สะพาน', 'LQ ท่าน้ำ 100%'].sort());
+  assert.deepEqual(Object.keys(list.data.data[0]).sort(), ['id', 'location_name']);
+  assert.equal(list.data.current_location_id, null);
+
+  const q = await lcall('/api/v1/line/locations?q=' + encodeURIComponent('สะพาน'), { idToken: 'token-LM' });
+  assert.deepEqual(q.data.data.map((l) => l.location_name), ['LQ สะพาน']);
+  // literal % is not a wildcard
+  const pct = await lcall('/api/v1/line/locations?q=' + encodeURIComponent('%'), { idToken: 'token-LM' });
+  assert.deepEqual(pct.data.data.map((l) => l.id), [a1]);
+  const wild = await lcall('/api/v1/line/locations?q=' + encodeURIComponent('_'), { idToken: 'token-LM' });
+  assert.deepEqual(wild.data.data, []);
+
+  assert.deepEqual((await lcall('/api/v1/line/locations', { idToken: 'token-LN' })).data.data, []);
+
+  // admin sees every team's locations
+  const adminUser = await call('/api/v1/auth/me', { token: admin });
+  await link('token-LA', adminUser.data.data.email, 'admin-password-123');
+  const all = await lcall('/api/v1/line/locations?q=LQ', { idToken: 'token-LA' });
+  assert.equal(all.data.data.length, 3);
+
+  // selection
+  const put = (idToken, location_id) =>
+    lcall('/api/v1/line/location', { idToken, method: 'PUT', body: { location_id } });
+  const ok = await put('token-LM', a1);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.data.data, { id: a1, location_name: 'LQ ท่าน้ำ 100%' });
+  assert.equal((await lcall('/api/v1/line/status', { idToken: 'token-LM' })).data.data.location.id, a1);
+  assert.equal((await lcall('/api/v1/line/locations', { idToken: 'token-LM' })).data.current_location_id, a1);
+
+  const other = await put('token-LM', b1);
+  assert.equal(other.status, 403);
+  assert.equal((await lcall('/api/v1/line/status', { idToken: 'token-LM' })).data.data.location.id, a1);
+  assert.equal((await put('token-LN', a1)).status, 403);
+  assert.equal((await put('token-LM', '00000000-0000-0000-0000-000000000000')).status, 404);
+  assert.equal((await put('token-LM', 'not-a-uuid')).status, 400);
+  assert.equal((await put('token-LA', b1)).status, 200);
+
+  assert.equal((await lcall('/api/v1/line/locations', { idToken: 'token-NOPE' })).data.error.code, 'LINE_NOT_LINKED');
+  assert.equal((await put('token-NOPE', a1)).status, 403);
+});
