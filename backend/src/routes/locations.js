@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { many, one } from '../db.js';
@@ -263,6 +265,12 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     if (!deleted) throw notFound('ไม่พบจุดตรวจวัดนี้');
 
     await removeUpload(deleted.avatar_image_path);
+    // The images rows cascaded away; also remove the LINE photo files for this location
+    try {
+      await fs.rm(resolveUpload(path.join('line-images', deleted.id)), { recursive: true, force: true });
+    } catch (err) {
+      console.error(`Could not remove LINE photos for deleted location ${deleted.id}: ${err.message}`);
+    }
     res.status(204).end();
   } catch (err) {
     next(err);

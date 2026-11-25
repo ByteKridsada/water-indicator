@@ -38,7 +38,7 @@ function ImageCard({ isEdit, canEdit, imageUrl, onUpload, onDelete }) {
       <div>
         <h2 className="card-title">รูปหมุดบนแผนที่</h2>
         <p className="hint" style={{ marginTop: 4 }}>
-          รูปนี้แสดงเป็นหมุดบนแผนที่ แยกจากรูปที่ส่งผ่าน LINE ซึ่งลบอัตโนมัติหลัง 24 ชม.
+          รูปนี้แสดงเป็นหมุดบนแผนที่ แยกจากรูปที่ส่งผ่าน LINE ซึ่งขณะนี้ระบบยังไม่ลบอัตโนมัติ
         </p>
       </div>
       {!isEdit ? (

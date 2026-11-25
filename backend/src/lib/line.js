@@ -5,6 +5,10 @@ import { AppError } from './errors.js';
 const TOKEN_INVALID_MSG = 'ยืนยันตัวตนกับ LINE ไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่จากแชต LINE';
 const LINE_FAILED_MSG = 'เชื่อมต่อ LINE ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
 
+// Without a timeout a stalled LINE call would hang for minutes and delay every later webhook event
+const LINE_API_TIMEOUT_MS = 10_000;
+const LINE_UNAVAILABLE_MSG = 'เชื่อมต่อ LINE ไม่ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง';
+
 // Tests inject fakes here so no real HTTP call to LINE is made
 let override = null;
 export function setLineApi(fake) {
@@ -37,12 +41,22 @@ export async function verifyIdToken(idToken) {
     res = await fetch('https://api.line.me/oauth2/v2.1/verify', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ id_token: idToken, client_id: config.line.loginChannelId })
+      body: new URLSearchParams({ id_token: idToken, client_id: config.line.loginChannelId }),
+      signal: AbortSignal.timeout(LINE_API_TIMEOUT_MS)
     });
-  } catch {
-    throw new AppError(401, 'LINE_TOKEN_INVALID', TOKEN_INVALID_MSG);
+  } catch (err) {
+    // Network failure or timeout is an outage, not an invalid token
+    console.error(`LINE token verification request failed: ${err?.name ?? 'Error'}`);
+    throw new AppError(502, 'LINE_API_ERROR', LINE_UNAVAILABLE_MSG);
   }
-  if (!res.ok) throw new AppError(401, 'LINE_TOKEN_INVALID', TOKEN_INVALID_MSG);
+  if (!res.ok) {
+    // Only a LINE 4xx answer (other than rate limiting) means the token itself is bad
+    if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+      throw new AppError(401, 'LINE_TOKEN_INVALID', TOKEN_INVALID_MSG);
+    }
+    console.error(`LINE token verification failed with status ${res.status}`);
+    throw new AppError(502, 'LINE_API_ERROR', LINE_UNAVAILABLE_MSG);
+  }
   const data = await res.json().catch(() => null);
   if (!data || typeof data.sub !== 'string' || !data.sub) {
     throw new AppError(401, 'LINE_TOKEN_INVALID', TOKEN_INVALID_MSG);
@@ -62,7 +76,8 @@ export async function replyMessage(replyToken, texts) {
     body: JSON.stringify({
       replyToken,
       messages: texts.slice(0, 5).map((text) => ({ type: 'text', text }))
-    })
+    }),
+    signal: AbortSignal.timeout(LINE_API_TIMEOUT_MS)
   });
   if (!res.ok) {
     console.error(`LINE reply failed with status ${res.status}`);
@@ -75,7 +90,10 @@ export async function downloadContent(messageId) {
   if (override) return override.downloadContent(messageId);
   const res = await fetch(
     `https://api-data.line.me/v2/bot/message/${encodeURIComponent(messageId)}/content`,
-    { headers: { authorization: `Bearer ${config.line.channelAccessToken}` } }
+    {
+      headers: { authorization: `Bearer ${config.line.channelAccessToken}` },
+      signal: AbortSignal.timeout(LINE_API_TIMEOUT_MS)
+    }
   );
   if (!res.ok) {
     console.error(`LINE content download failed with status ${res.status}`);

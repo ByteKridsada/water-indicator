@@ -631,3 +631,37 @@ test('image file: bytes for editor, 403 outsider, 410 gone, 404, 401', async () 
   assert.equal(body.error.code, 'GONE');
   assert.equal(body.error.message, 'รูปนี้ถูกลบตามนโยบายเก็บรักษาแล้ว');
 });
+
+test('deleting a location removes its LINE photo directory', async () => {
+  resetBot();
+  const s = await setupLinked('delloc');
+  const r = await postImageEvent(s.lineUserId);
+  assert.ok(r.row);
+  assert.equal((await filesIn(s.locationId)).length, 1);
+  const del = await call(`/api/v1/locations/${s.locationId}`, { token: s.admin, method: 'DELETE' });
+  assert.equal(del.status, 204);
+  assert.deepEqual(await filesIn(s.locationId), []);
+  await assert.rejects(fsp.stat(nodePath.join(config.uploadDir, 'line-images', s.locationId)));
+  assert.equal((await imageRows()).filter((i) => i.location_id === s.locationId).length, 0);
+});
+
+test('verifyIdToken: LINE 4xx is an invalid token, outages are 502 LINE_API_ERROR', async (t) => {
+  silenceErrors(t);
+  const realFetch = globalThis.fetch;
+  const prevLoginChannel = config.line.loginChannelId;
+  config.line.loginChannelId = 'test-login-channel';
+  line.setLineApi(null);
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    config.line.loginChannelId = prevLoginChannel;
+    line.setLineApi(botApi);
+  });
+  const fails = async (stub, status, code) => {
+    globalThis.fetch = stub;
+    await assert.rejects(line.verifyIdToken('some-token'), (e) => e.status === status && e.code === code);
+  };
+  await fails(async () => new Response('{}', { status: 500 }), 502, 'LINE_API_ERROR');
+  await fails(async () => new Response('{}', { status: 400 }), 401, 'LINE_TOKEN_INVALID');
+  await fails(async () => { throw new DOMException('timed out', 'TimeoutError'); }, 502, 'LINE_API_ERROR');
+  await fails(async () => { throw new TypeError('fetch failed'); }, 502, 'LINE_API_ERROR');
+});
