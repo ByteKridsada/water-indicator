@@ -52,6 +52,10 @@ services:
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5242880}
       # The browser reaches the API through `web` on the same origin, so CORS isn't used.
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      LINE_CHANNEL_SECRET: ${LINE_CHANNEL_SECRET:-}
+      LINE_CHANNEL_ACCESS_TOKEN: ${LINE_CHANNEL_ACCESS_TOKEN:-}
+      LINE_LOGIN_CHANNEL_ID: ${LINE_LOGIN_CHANNEL_ID:-}
+      LIFF_ID: ${LIFF_ID:-}
     volumes:
       - uploads:/app/backend/uploads
     # No published port: only `web` (nginx) talks to the API, over Docker's private network.
