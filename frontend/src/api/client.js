@@ -6,7 +6,8 @@ export const apiClient = axios.create({ baseURL });
 
 apiClient.interceptors.request.use((requestConfig) => {
   const token = localStorage.getItem('token');
-  if (token) {
+  // skipAuth: the LIFF page authenticates with a LINE ID token instead, so the web JWT must stay out of it.
+  if (token && !requestConfig.skipAuth) {
     requestConfig.headers.Authorization = `Bearer ${token}`;
   }
   return requestConfig;
@@ -19,7 +20,7 @@ apiClient.interceptors.response.use(
   (error) => {
     // A 401 on a request that carried a token means the session expired or the account
     // was disabled; a 401 without one is just a failed login and must not log anyone out.
-    if (error.response?.status === 401 && error.config?.headers?.Authorization) {
+    if (error.response?.status === 401 && error.config?.headers?.Authorization && !error.config.skipAuth) {
       localStorage.removeItem('token');
       window.dispatchEvent(new Event('auth:expired'));
     }

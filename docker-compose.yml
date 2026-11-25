@@ -65,6 +65,8 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        VITE_LIFF_ID: ${LIFF_ID:-}
     restart: unless-stopped
     depends_on:
       - api

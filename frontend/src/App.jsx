@@ -10,6 +10,7 @@ import { LocationFormPage } from './pages/LocationFormPage.jsx';
 import { MapPage } from './pages/MapPage.jsx';
 import { AdminUsersPage } from './pages/AdminUsersPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
+import { LiffPage } from './pages/LiffPage.jsx';
 
 export default function App() {
   return (
@@ -20,6 +21,8 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        {/* /liff is public on purpose: it opens inside LINE and authenticates with a LINE ID token, not the web JWT */}
+        <Route path="/liff" element={<LiffPage />} />
 
         {/* ProtectedRoute / AdminRoute ≈ these are guard components, not screens themselves. */}
         <Route element={<ProtectedRoute />}>

@@ -1558,3 +1558,92 @@ fieldset {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* --- LIFF page (opens inside LINE's in-app browser; phone first) --- */
+.liff-page {
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 24px 16px;
+}
+
+.liff-card {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.liff-tabs {
+  background: var(--surface-soft);
+  box-shadow: none;
+  flex-wrap: nowrap;
+}
+
+.liff-tabs .tab {
+  flex: 1;
+  justify-content: center;
+  padding: 0 8px;
+}
+
+.liff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.liff-option {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--field-border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.liff-option:hover:not(:disabled) {
+  background: var(--indigo-soft);
+}
+
+.liff-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.liff-option--current {
+  border-color: var(--indigo);
+  background: var(--indigo-soft);
+}
+
+.liff-option__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.liff-done {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.liff-done__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
