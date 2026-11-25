@@ -6,3 +6,5 @@ uploads/
 tmp-test-uploads/
 dist/
 build/
+.worktrees/
+.superpowers/
