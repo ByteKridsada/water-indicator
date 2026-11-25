@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { register } from '../api/auth.js';
 import { linkLine } from '../api/line.js';
 
@@ -13,20 +13,31 @@ export function LiffLinkForm({ idToken, onLinked }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState('');
+  // True once register succeeded for the current email/password, so a retry never registers twice.
+  const registeredRef = useRef(false);
   const isRegister = mode === 'register';
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setNotice('');
     setSubmitting(true);
     try {
-      if (isRegister) {
+      if (isRegister && !registeredRef.current) {
         await register({ email, password, first_name: firstName, last_name: lastName });
+        registeredRef.current = true;
       }
       await linkLine(idToken, { email, password });
       await onLinked();
     } catch (err) {
-      setError(err.message || (isRegister ? 'สมัครสมาชิกไม่สำเร็จ' : 'เชื่อมบัญชีไม่สำเร็จ'));
+      const message = err.message || (isRegister ? 'สมัครสมาชิกไม่สำเร็จ' : 'เชื่อมบัญชีไม่สำเร็จ');
+      if (isRegister && registeredRef.current) {
+        // Account exists now: move to the login tab (email/password kept) so a retry only links.
+        setMode('login');
+        setNotice('สมัครสำเร็จแล้ว แต่เชื่อม LINE ไม่สำเร็จ ลองอีกครั้ง');
+      }
+      setError(message);
     } finally {
       setSubmitting(false);
     }
@@ -35,6 +46,7 @@ export function LiffLinkForm({ idToken, onLinked }) {
   function switchMode(next) {
     setMode(next);
     setError('');
+    setNotice('');
   }
 
   return (
@@ -96,7 +108,10 @@ export function LiffLinkForm({ idToken, onLinked }) {
             placeholder="name@example.com"
             autoComplete="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              registeredRef.current = false;
+            }}
             required
           />
         </div>
@@ -110,11 +125,15 @@ export function LiffLinkForm({ idToken, onLinked }) {
             type="password"
             autoComplete={isRegister ? 'new-password' : 'current-password'}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              registeredRef.current = false;
+            }}
             required
             minLength={isRegister ? 8 : undefined}
           />
         </div>
+        {notice && <p className="auth-note">{notice}</p>}
         {error && (
           <p className="form-error" role="alert">
             {error}

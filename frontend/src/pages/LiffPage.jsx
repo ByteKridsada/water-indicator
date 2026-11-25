@@ -6,6 +6,9 @@ import { IconDrop } from '../components/icons.jsx';
 
 const LIFF_ID = import.meta.env.VITE_LIFF_ID || '';
 const RELOGIN_KEY = 'liff:relogin';
+// Set before every liff.login() redirect for a missing login/ID token; if it is still set when
+// we come back without a token, stop instead of redirecting forever.
+const LOGIN_KEY = 'liff:login-attempt';
 
 // The page is a small state machine: `view.phase` is like a Swift enum with associated values
 // (.loading, .error(message), .ready(status)) and the JSX below is the switch over it.
@@ -23,6 +26,7 @@ export function LiffPage() {
     try {
       const status = await fetchLineStatus(token);
       sessionStorage.removeItem(RELOGIN_KEY);
+      sessionStorage.removeItem(LOGIN_KEY);
       return { phase: 'ready', status };
     } catch (err) {
       if (err.code === 'LINE_TOKEN_INVALID' && !sessionStorage.getItem(RELOGIN_KEY)) {
@@ -44,13 +48,19 @@ export function LiffPage() {
         // Dynamic import keeps the SDK out of the main bundle used by the rest of the app.
         const { default: liff } = await import('@line/liff');
         await liff.init({ liffId: LIFF_ID });
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
-        }
-        const token = liff.getIDToken();
+        const token = liff.isLoggedIn() ? liff.getIDToken() : null;
         if (!token) {
-          liff.login();
+          if (sessionStorage.getItem(LOGIN_KEY)) {
+            next = {
+              phase: 'error',
+              message: 'ไม่ได้รับสิทธิ์จาก LINE (ตรวจสอบสิทธิ์ openid ของ LIFF)',
+            };
+          } else {
+            sessionStorage.setItem(LOGIN_KEY, '1');
+            liff.login();
+            return;
+          }
+          if (!cancelled) setView(next);
           return;
         }
         next = await loadStatus(liff, token);
@@ -69,6 +79,9 @@ export function LiffPage() {
   }, [attempt]);
 
   function retry() {
+    // Retry gets a fresh single login redirect for both guards.
+    sessionStorage.removeItem(RELOGIN_KEY);
+    sessionStorage.removeItem(LOGIN_KEY);
     setView({ phase: 'loading' });
     setAttempt((n) => n + 1);
   }
