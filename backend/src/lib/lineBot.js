@@ -4,6 +4,7 @@ import { canEditLocation } from './authz.js';
 import { detectImageType } from '../middleware/upload.js';
 import { removeUpload, storeImage } from './uploads.js';
 import { downloadContent, liffUrl, replyMessage } from './line.js';
+import { enqueueImage } from './interpretation.js';
 
 const CHANGE_LOCATION_TEXT = 'เปลี่ยนจุด';
 
@@ -85,12 +86,13 @@ async function handleImage(event, userId) {
       await removeUpload(stored.relative);
       return;
     }
+    enqueueImage(inserted.id);
   } catch (err) {
     if (stored) await removeUpload(stored.relative).catch(() => {});
     console.error(`LINE image intake failed for message ${messageId}: ${err?.message ?? err}`);
     return reply(event, ['บันทึกรูปไม่สำเร็จ กรุณาลองส่งรูปใหม่อีกครั้ง']);
   }
-  return reply(event, [`บันทึกรูปที่จุด ${location.location_name} แล้ว`]);
+  return reply(event, [`บันทึกรูปที่จุด ${location.location_name} แล้ว ระบบกำลังแปลผล`]);
 }
 
 async function processEvent(event) {

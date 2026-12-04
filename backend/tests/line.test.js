@@ -665,3 +665,104 @@ test('verifyIdToken: LINE 4xx is an invalid token, outages are 502 LINE_API_ERRO
   await fails(async () => { throw new DOMException('timed out', 'TimeoutError'); }, 502, 'LINE_API_ERROR');
   await fails(async () => { throw new TypeError('fetch failed'); }, 502, 'LINE_API_ERROR');
 });
+
+// ---------- AI interpretation: reply text, list result, retry ----------
+const { setInterpreter } = await import('../src/lib/ai/index.js');
+const interpretation = await import('../src/lib/interpretation.js');
+const loginMember = async (s) =>
+  (await call('/api/v1/auth/login', { method: 'POST', body: { email: s.user.email, password: PASSWORD } })).data.data.token;
+const fakeStrip = (obj) => ({
+  provider: 'fake',
+  model: 'fake-1',
+  interpret: async () => ({ text: JSON.stringify(obj) })
+});
+
+test('bot: stored photo reply mentions interpretation', async () => {
+  resetBot();
+  const s = await setupLinked('interp-reply');
+  await postImageEvent(s.lineUserId);
+  assert.equal(bot.replies.at(-1).texts[0], `บันทึกรูปที่จุด ${s.locationName} แล้ว ระบบกำลังแปลผล`);
+});
+
+test('image list: ai_result null before interpretation, filled after', async (t) => {
+  t.after(() => setInterpreter(null));
+  const s = await setupLinked('interp-list');
+  const { row } = await postImageEvent(s.lineUserId);
+  const member = await loginMember(s);
+  const list = () => call(`/api/v1/locations/${s.locationId}/images`, { token: member });
+  assert.equal((await list()).data.data[0].ai_result, null);
+
+  setInterpreter(
+    fakeStrip({
+      is_test_strip: true,
+      brand_guess: 'AcmeStrip',
+      readings: [{ parameter: 'pH', value: 7.2, value_text: '7.2', unit: null, confidence: 0.9 }],
+      notes: ''
+    })
+  );
+  assert.equal(await interpretation.processImage(row.id), 'processed');
+  const item = (await list()).data.data[0];
+  assert.equal(item.status, 'processed');
+  assert.equal(item.ai_result.status, 'success');
+  assert.equal(typeof item.ai_result.confidence, 'number');
+  assert.equal(item.ai_result.reason, null);
+  assert.equal(item.ai_result.brand_guess, 'AcmeStrip');
+  assert.equal(item.ai_result.readings[0].parameter, 'pH');
+  assert.ok(item.ai_result.created_at);
+  assert.ok(!('raw_response' in item));
+  assert.ok(!('raw_response' in item.ai_result));
+});
+
+test('image list: failed result exposes reason, not raw text', async (t) => {
+  t.after(() => setInterpreter(null));
+  const s = await setupLinked('interp-fail');
+  const { row } = await postImageEvent(s.lineUserId);
+  setInterpreter(fakeStrip({ is_test_strip: false, brand_guess: null, readings: [], notes: 'SECRET-NOTE' }));
+  assert.equal(await interpretation.processImage(row.id), 'failed');
+  const member = await loginMember(s);
+  const item = (await call(`/api/v1/locations/${s.locationId}/images`, { token: member })).data.data[0];
+  assert.equal(item.status, 'failed');
+  assert.equal(item.ai_result.status, 'failed');
+  assert.equal(item.ai_result.reason, 'not_a_strip');
+  assert.deepEqual(item.ai_result.readings, []);
+  assert.equal(item.ai_result.brand_guess, null);
+  assert.ok(!JSON.stringify(item).includes('SECRET-NOTE'));
+  assert.ok(!('raw_response' in item.ai_result));
+});
+
+test('retry: failed -> received, 409 for processed, 410 when file gone, 403 outsider, 404 unknown', async () => {
+  const s = await setupLinked('interp-retry');
+  const member = await loginMember(s);
+  const retry = (id, token = member) => call(`/api/v1/images/${id}/retry`, { token, method: 'POST' });
+  const mk = async (status) => {
+    const { row } = await postImageEvent(s.lineUserId);
+    await one(`UPDATE images SET status = $2 WHERE id = $1 RETURNING id`, [row.id, status]);
+    return row.id;
+  };
+
+  const failedId = await mk('failed');
+  const outsider = await mkUser('retry-outsider@example.org');
+  assert.equal((await retry(failedId, outsider.token)).status, 403);
+  assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [failedId])).status, 'failed');
+  assert.equal((await call(`/api/v1/images/${failedId}/retry`, { method: 'POST' })).status, 401);
+
+  const ok = await retry(failedId);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.data.data, { id: failedId, status: 'received' });
+  assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [failedId])).status, 'received');
+
+  const again = await retry(failedId);
+  assert.equal(again.status, 409);
+  assert.equal(again.data.error.code, 'NOT_RETRYABLE');
+  assert.equal(again.data.error.message, 'รูปนี้ไม่อยู่ในสถานะที่แปลผลใหม่ได้');
+  assert.equal((await retry(await mk('processed'))).status, 409);
+
+  const goneId = await mk('failed');
+  await one(`UPDATE images SET file_path = NULL WHERE id = $1 RETURNING id`, [goneId]);
+  const gone = await retry(goneId);
+  assert.equal(gone.status, 410);
+  assert.equal(gone.data.error.code, 'GONE');
+
+  assert.equal((await retry(crypto.randomUUID())).status, 404);
+  assert.equal((await retry(failedId, s.admin)).status, 409);
+});

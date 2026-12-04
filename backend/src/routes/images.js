@@ -4,6 +4,7 @@ import { many, one } from '../db.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { assertCanEditLocation } from '../lib/authz.js';
 import { resolveUpload } from '../lib/uploads.js';
+import { enqueueImage } from '../lib/interpretation.js';
 
 // mounted at /api/v1/locations/:locationId/images
 export const locationImages = Router({ mergeParams: true });
@@ -12,6 +13,21 @@ const listQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20)
 });
+
+// Shapes the latest ai_image_results row; raw_response itself is never exposed
+function toAiResult(r) {
+  if (!r.ai_status) return null;
+  const failed = r.ai_status === 'failed';
+  const raw = r.ai_raw ?? {};
+  return {
+    status: r.ai_status,
+    confidence: r.ai_confidence === null ? null : Number(r.ai_confidence),
+    reason: failed ? (raw.error ?? null) : null,
+    brand_guess: failed ? null : (raw.output?.brand_guess ?? null),
+    readings: failed ? [] : (raw.output?.readings ?? []),
+    created_at: r.ai_created_at
+  };
+}
 
 locationImages.get('/', async (req, res, next) => {
   try {
@@ -26,9 +42,18 @@ locationImages.get('/', async (req, res, next) => {
     );
     // line_user_id is deliberately not selected: it never leaves the server
     const rows = await many(
-      `SELECT i.id, i.received_at, i.expires_at, i.status, i.user_id, u.first_name, u.last_name
+      `SELECT i.id, i.received_at, i.expires_at, i.status, i.user_id, u.first_name, u.last_name,
+            r.status AS ai_status, r.confidence::float8 AS ai_confidence,
+            r.raw_response AS ai_raw, r.created_at AS ai_created_at
          FROM images i
          LEFT JOIN users u ON u.id = i.user_id
+         LEFT JOIN LATERAL (
+              SELECT status, confidence, raw_response, created_at
+                FROM ai_image_results
+               WHERE image_id = i.id
+            ORDER BY created_at DESC
+               LIMIT 1
+         ) r ON true
         WHERE i.location_id = $1 AND i.status <> 'deleted'
      ORDER BY i.received_at DESC, i.id DESC
         LIMIT $2 OFFSET $3`,
@@ -42,7 +67,8 @@ locationImages.get('/', async (req, res, next) => {
         expires_at: r.expires_at,
         status: r.status,
         file_url: `/api/v1/images/${r.id}/file`,
-        uploaded_by: r.user_id ? { first_name: r.first_name, last_name: r.last_name } : null
+        uploaded_by: r.user_id ? { first_name: r.first_name, last_name: r.last_name } : null,
+        ai_result: toAiResult(r)
       })),
       meta: { page, limit, total: total.n }
     });
@@ -66,6 +92,31 @@ images.get('/:id/file', async (req, res, next) => {
       throw new AppError(410, 'GONE', 'รูปนี้ถูกลบตามนโยบายเก็บรักษาแล้ว');
     }
     res.sendFile(resolveUpload(row.file_path));
+  } catch (err) {
+    next(err);
+  }
+});
+
+images.post('/:id/retry', async (req, res, next) => {
+  try {
+    const row = await one(`SELECT id, location_id, file_path, status FROM images WHERE id = $1`, [
+      req.params.id
+    ]);
+    if (!row) throw notFound('ไม่พบรูปนี้');
+    const location = await one(`SELECT * FROM locations WHERE id = $1`, [row.location_id]);
+    assertCanEditLocation(req.user, location);
+    if (row.status !== 'failed') {
+      throw new AppError(409, 'NOT_RETRYABLE', 'รูปนี้ไม่อยู่ในสถานะที่แปลผลใหม่ได้');
+    }
+    if (!row.file_path) throw new AppError(410, 'GONE', 'รูปนี้ถูกลบตามนโยบายเก็บรักษาแล้ว');
+    // The status guard makes a double click safe: only one request flips failed -> received
+    const updated = await one(
+      `UPDATE images SET status = 'received' WHERE id = $1 AND status = 'failed' RETURNING id`,
+      [row.id]
+    );
+    if (!updated) throw new AppError(409, 'NOT_RETRYABLE', 'รูปนี้ไม่อยู่ในสถานะที่แปลผลใหม่ได้');
+    enqueueImage(row.id);
+    res.json({ data: { id: row.id, status: 'received' } });
   } catch (err) {
     next(err);
   }
