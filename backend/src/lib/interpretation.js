@@ -13,6 +13,7 @@ const queued = new Set();
 let consumer = null; // promise of the running consumer loop, or null when idle
 let started = false;
 let sweepTimer = null;
+let startGeneration = 0; // bumped by start and stop so a stale startup chain can be ignored
 let rateLimited = false; // set by processImage when it defers because of a 429
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,11 +146,14 @@ export function startInterpretationWorker() {
     return;
   }
   if (sweepTimer) return;
-  // Accept enqueues only once the stale reset is done; earlier ones are dropped and the sweep finds them
+  // Accept enqueues only once the stale reset is done (or failed); earlier ones are dropped and the sweep finds them
   started = false;
+  const generation = ++startGeneration;
   resetStaleProcessing()
+    .catch((err) => console.error('Resetting stale interpretation rows failed:', err.message))
     .then(() => {
-      started = true;
+      // A stop (or restart) during the reset must not switch the worker back on
+      if (generation === startGeneration) started = true;
     })
     .then(sweep)
     .catch((err) => console.error('Interpretation worker startup failed:', err.message));
@@ -161,6 +165,7 @@ export function startInterpretationWorker() {
 // Tests only: stop the sweep timer and refuse new work
 export function stopInterpretationWorker() {
   started = false;
+  startGeneration++;
   clearInterval(sweepTimer);
   sweepTimer = null;
   queue.length = 0;

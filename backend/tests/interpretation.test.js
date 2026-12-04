@@ -329,3 +329,43 @@ test('enqueue before startup reset finishes is dropped', async () => {
     Object.assign(config.ai, saved);
   }
 });
+
+test('startup reset failure still starts the worker', async () => {
+  setInterpreter(fakeReturning(strip()));
+  const saved = { ...config.ai };
+  config.ai.minIntervalMs = 1;
+  config.ai.sweepIntervalMs = 60_000;
+  const log = console.log;
+  const error = console.error;
+  const errors = [];
+  console.log = () => {};
+  console.error = (...args) => errors.push(args.join(' '));
+  const realQuery = pglite.query.bind(pglite);
+  let failed = false;
+  pglite.query = (sql, params) => {
+    if (!failed && /SET status = 'received' WHERE status = 'processing'/.test(sql)) {
+      failed = true;
+      return Promise.reject(new Error('transient db error'));
+    }
+    return realQuery(sql, params);
+  };
+  try {
+    await query(`UPDATE images SET status='failed' WHERE status IN ('received','processing')`);
+    const id = await makeImage();
+    worker.startInterpretationWorker();
+    for (let i = 0; i < 400 && (await state(id)).img !== 'processed'; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await worker.drainQueue();
+    assert.equal(failed, true);
+    assert.equal((await state(id)).img, 'processed');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /transient db error/);
+  } finally {
+    pglite.query = realQuery;
+    console.log = log;
+    console.error = error;
+    worker.stopInterpretationWorker();
+    Object.assign(config.ai, saved);
+  }
+});
