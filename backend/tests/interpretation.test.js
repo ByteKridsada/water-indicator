@@ -1,0 +1,249 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// env vars must be set before importing any module that reads config — hence the dynamic imports
+process.env.JWT_SECRET = 'integration-test-secret';
+process.env.ADMIN_EMAIL = 'admin@example.org';
+process.env.ADMIN_PASSWORD = 'admin-password-123';
+process.env.UPLOAD_DIR = './tmp-test-uploads-interp';
+process.env.BCRYPT_ROUNDS = '4';
+
+const fs = await import('node:fs/promises');
+const path = await import('node:path');
+const { PGlite } = await import('@electric-sql/pglite');
+const { setClient, query } = await import('../src/db.js');
+const pglite = new PGlite();
+setClient(pglite);
+const { runMigrations } = await import('../src/migrate.js');
+await runMigrations();
+
+const { config } = await import('../src/config.js');
+const { setInterpreter, AiRateLimitError } = await import('../src/lib/ai/index.js');
+const worker = await import('../src/lib/interpretation.js');
+
+test.after(async () => {
+  worker.stopInterpretationWorker();
+  setInterpreter(null);
+  await pglite.close();
+  await fs.rm('./tmp-test-uploads-interp', { recursive: true, force: true });
+});
+
+const PNG_BYTES = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('fake-png-body')
+]);
+
+const loc = (await query(
+  `INSERT INTO locations (location_name, latitude, longitude) VALUES ('Test pond', 13.7, 100.5) RETURNING id`
+)).rows[0];
+
+let seq = 0;
+async function makeImage({ withFile = true, status = 'received' } = {}) {
+  const rel = `line/test/${++seq}.png`;
+  if (withFile) {
+    await fs.mkdir(path.dirname(path.resolve(config.uploadDir, rel)), { recursive: true });
+    await fs.writeFile(path.resolve(config.uploadDir, rel), PNG_BYTES);
+  }
+  const r = await query(
+    `INSERT INTO images (location_id, line_user_id, file_path, status, expires_at)
+     VALUES ($1, 'U-test', $2, $3, now() + interval '24 hours') RETURNING id`,
+    [loc.id, rel, status]
+  );
+  return r.rows[0].id;
+}
+
+const strip = (conf = [0.9, 0.8]) => ({
+  is_test_strip: true,
+  brand_guess: null,
+  readings: conf.map((c, i) => ({ parameter: `p${i}`, value: 1, value_text: '1', unit: null, confidence: c })),
+  notes: ''
+});
+const fakeReturning = (obj) => ({
+  provider: 'fake',
+  model: 'm1',
+  interpret: async () => ({ text: typeof obj === 'string' ? obj : JSON.stringify(obj) })
+});
+
+async function state(id) {
+  const img = (await query('SELECT status FROM images WHERE id=$1', [id])).rows[0].status;
+  const results = (await query(
+    'SELECT status, raw_response, confidence, ai_provider FROM ai_image_results WHERE image_id=$1',
+    [id]
+  )).rows;
+  return { img, results };
+}
+const readingCount = async () => Number((await query('SELECT count(*) AS n FROM indicator_readings')).rows[0].n);
+
+test('claim fails -> skipped, nothing changes', async () => {
+  setInterpreter(fakeReturning(strip()));
+  const id = await makeImage({ status: 'processed' });
+  assert.equal(await worker.processImage(id), 'skipped');
+  const s = await state(id);
+  assert.equal(s.img, 'processed');
+  assert.equal(s.results.length, 0);
+});
+
+test('no interpreter -> skipped without claiming', async () => {
+  setInterpreter(null);
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'skipped');
+  assert.equal((await state(id)).img, 'received');
+});
+
+test('file missing -> failed with file_missing', async () => {
+  setInterpreter(fakeReturning(strip()));
+  const before = await readingCount();
+  const id = await makeImage({ withFile: false });
+  assert.equal(await worker.processImage(id), 'failed');
+  const s = await state(id);
+  assert.equal(s.img, 'failed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'failed');
+  assert.equal(s.results[0].raw_response.error, 'file_missing');
+  assert.equal(await readingCount(), before);
+});
+
+test('rate limited -> back to received', async () => {
+  setInterpreter({ provider: 'fake', model: 'm1', interpret: async () => { throw new AiRateLimitError(); } });
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'deferred');
+  const s = await state(id);
+  assert.equal(s.img, 'received');
+  assert.equal(s.results.length, 0);
+  assert.equal(await readingCount(), before);
+});
+
+test('interpreter error -> failed with message', async () => {
+  setInterpreter({ provider: 'fake', model: 'm1', interpret: async () => { throw new Error('boom'); } });
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'failed');
+  const s = await state(id);
+  assert.equal(s.img, 'failed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'failed');
+  assert.equal(s.results[0].raw_response.error, 'boom');
+  assert.equal(s.results[0].raw_response.model, 'm1');
+  assert.equal(await readingCount(), before);
+});
+
+test('invalid output -> failed', async () => {
+  setInterpreter(fakeReturning('not json at all'));
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'failed');
+  const s = await state(id);
+  assert.equal(s.img, 'failed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'failed');
+  assert.equal(s.results[0].raw_response.error, 'invalid_output');
+  assert.equal(s.results[0].raw_response.text, 'not json at all');
+  assert.equal(await readingCount(), before);
+});
+
+test('not a strip -> failed with reason not_a_strip', async () => {
+  const out = { ...strip(), is_test_strip: false };
+  setInterpreter(fakeReturning(out));
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'failed');
+  const s = await state(id);
+  assert.equal(s.img, 'failed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'failed');
+  assert.equal(s.results[0].raw_response.error, 'not_a_strip');
+  assert.equal(s.results[0].raw_response.output.is_test_strip, false);
+  assert.equal(await readingCount(), before);
+});
+
+test('low confidence -> processed with low_confidence', async () => {
+  setInterpreter(fakeReturning(strip([0.9, 0.1])));
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'processed');
+  const s = await state(id);
+  assert.equal(s.img, 'processed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'low_confidence');
+  assert.equal(Number(s.results[0].confidence), 0.1);
+  assert.equal(s.results[0].raw_response.error, undefined);
+  assert.equal(await readingCount(), before);
+});
+
+test('valid output -> processed with success', async () => {
+  setInterpreter(fakeReturning(strip([0.9, 0.8])));
+  const before = await readingCount();
+  const id = await makeImage();
+  assert.equal(await worker.processImage(id), 'processed');
+  const s = await state(id);
+  assert.equal(s.img, 'processed');
+  assert.equal(s.results.length, 1);
+  assert.equal(s.results[0].status, 'success');
+  assert.equal(Number(s.results[0].confidence), 0.8);
+  assert.equal(s.results[0].ai_provider, 'fake:m1');
+  assert.equal(s.results[0].raw_response.model, 'm1');
+  assert.equal(s.results[0].raw_response.output.readings.length, 2);
+  assert.equal(await readingCount(), before);
+});
+
+test('fake receives only image bytes and mime type', async () => {
+  let seen;
+  setInterpreter({
+    provider: 'fake',
+    model: 'm1',
+    interpret: async (arg) => {
+      seen = arg;
+      return { text: JSON.stringify(strip()) };
+    }
+  });
+  const id = await makeImage();
+  await worker.processImage(id);
+  assert.deepEqual(Object.keys(seen).sort(), ['buffer', 'mimeType']);
+  assert.equal(seen.mimeType, 'image/png');
+  assert.deepEqual(seen.buffer, PNG_BYTES);
+});
+
+test('startup resets processing rows', async () => {
+  await query(`UPDATE images SET status='received' WHERE status='processing'`);
+  const a = await makeImage({ status: 'processing' });
+  const b = await makeImage({ status: 'processing' });
+  assert.equal(await worker.resetStaleProcessing(), 2);
+  assert.equal((await state(a)).img, 'received');
+  assert.equal((await state(b)).img, 'received');
+});
+
+test('queue processes serially', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  setInterpreter({
+    provider: 'fake',
+    model: 'm1',
+    interpret: async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      return { text: JSON.stringify(strip()) };
+    }
+  });
+  const saved = { ...config.ai };
+  config.ai.minIntervalMs = 5;
+  config.ai.sweepIntervalMs = 60_000;
+  const log = console.log;
+  console.log = () => {};
+  try {
+    // clear leftovers from earlier tests so only these 3 are pending
+    await query(`UPDATE images SET status='failed' WHERE status='received'`);
+    const ids = [await makeImage(), await makeImage(), await makeImage()];
+    worker.startInterpretationWorker();
+    ids.forEach((id) => worker.enqueueImage(id));
+    await worker.drainQueue();
+    for (const id of ids) assert.equal((await state(id)).img, 'processed');
+    assert.equal(maxInFlight, 1);
+  } finally {
+    console.log = log;
+    worker.stopInterpretationWorker();
+    Object.assign(config.ai, saved);
+  }
+});

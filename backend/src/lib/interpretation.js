@@ -1,0 +1,154 @@
+import fs from 'node:fs/promises';
+import { config } from '../config.js';
+import { query } from '../db.js';
+import { getInterpreter, AiRateLimitError } from './ai/index.js';
+import { parseInterpretation } from './ai/result.js';
+import { resolveUpload } from './uploads.js';
+import { detectImageType } from '../middleware/upload.js';
+
+// In-memory FIFO with a single consumer, so the AI provider sees one request at a time.
+// Nothing is lost on restart: rows stay in `images` and the sweep re-enqueues them.
+const queue = [];
+const queued = new Set();
+let consumer = null; // promise of the running consumer loop, or null when idle
+let started = false;
+let sweepTimer = null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function saveResult(imageId, interpreter, status, rawResponse, confidence = null) {
+  await query(
+    `INSERT INTO ai_image_results (image_id, ai_provider, status, raw_response, confidence)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [imageId, `${interpreter.provider}:${interpreter.model}`, status, JSON.stringify(rawResponse), confidence]
+  );
+}
+
+async function setStatus(imageId, status) {
+  await query('UPDATE images SET status = $2 WHERE id = $1', [imageId, status]);
+}
+
+async function fail(imageId, interpreter, raw) {
+  await saveResult(imageId, interpreter, 'failed', { model: interpreter.model, ...raw });
+  await setStatus(imageId, 'failed');
+  return 'failed';
+}
+
+// Runs one image through the AI. Never inserts into indicator_readings.
+export async function processImage(imageId) {
+  const interpreter = getInterpreter();
+  if (!interpreter) return 'skipped';
+
+  const claim = await query(
+    `UPDATE images SET status = 'processing' WHERE id = $1 AND status = 'received' RETURNING id, file_path`,
+    [imageId]
+  );
+  if (claim.rows.length === 0) return 'skipped';
+  const { file_path: filePath } = claim.rows[0];
+
+  try {
+    let buffer;
+    try {
+      buffer = await fs.readFile(resolveUpload(filePath));
+    } catch {
+      return await fail(imageId, interpreter, { error: 'file_missing' });
+    }
+
+    let text;
+    try {
+      // Only the bytes and the MIME type leave the server: no user or location data
+      ({ text } = await interpreter.interpret({ buffer, mimeType: detectImageType(buffer).mime }));
+    } catch (err) {
+      if (err instanceof AiRateLimitError) {
+        await setStatus(imageId, 'received');
+        return 'deferred';
+      }
+      return await fail(imageId, interpreter, { error: err.message });
+    }
+
+    const parsed = parseInterpretation(text);
+    if (!parsed.ok) return await fail(imageId, interpreter, { error: 'invalid_output', text });
+    const { output } = parsed;
+    if (output.is_test_strip === false) {
+      return await fail(imageId, interpreter, { error: 'not_a_strip', output });
+    }
+
+    const confidence = Math.round(Math.min(...output.readings.map((r) => r.confidence)) * 1000) / 1000;
+    const status = confidence < config.ai.minConfidence ? 'low_confidence' : 'success';
+    await saveResult(imageId, interpreter, status, { model: interpreter.model, output }, confidence);
+    await setStatus(imageId, 'processed');
+    return 'processed';
+  } catch (err) {
+    // Unexpected DB or filesystem failure: hand the row back so the sweep retries it
+    console.error(`Interpretation of image ${imageId} failed unexpectedly:`, err.message);
+    await setStatus(imageId, 'received').catch(() => {});
+    return 'deferred';
+  }
+}
+
+async function consume() {
+  while (queue.length > 0) {
+    const id = queue.shift();
+    queued.delete(id);
+    try {
+      await processImage(id);
+    } catch (err) {
+      console.error(`Interpretation worker error for image ${id}:`, err.message);
+    }
+    if (queue.length > 0) await sleep(config.ai.minIntervalMs);
+  }
+}
+
+// Does nothing unless the worker is started
+export function enqueueImage(imageId) {
+  if (!started || queued.has(imageId)) return;
+  queued.add(imageId);
+  queue.push(imageId);
+  consumer ??= consume().finally(() => {
+    consumer = null;
+  });
+}
+
+// Resolves when the queue is empty and the consumer is idle (tests)
+export async function drainQueue() {
+  while (consumer) await consumer;
+}
+
+// Rows left in "processing" by a crash go back to "received"
+export async function resetStaleProcessing() {
+  const r = await query(`UPDATE images SET status = 'received' WHERE status = 'processing'`);
+  return r.rowCount ?? r.affectedRows ?? 0;
+}
+
+async function sweep() {
+  try {
+    const r = await query(`SELECT id FROM images WHERE status = 'received' ORDER BY received_at`);
+    r.rows.forEach((row) => enqueueImage(row.id));
+  } catch (err) {
+    console.error('Interpretation sweep failed:', err.message);
+  }
+}
+
+export function startInterpretationWorker() {
+  if (!getInterpreter()) {
+    console.log('AI interpretation disabled (AI_PROVIDER=none)');
+    return;
+  }
+  if (started) return;
+  started = true;
+  resetStaleProcessing()
+    .then(sweep)
+    .catch((err) => console.error('Interpretation worker startup failed:', err.message));
+  sweepTimer = setInterval(sweep, config.ai.sweepIntervalMs);
+  sweepTimer.unref();
+  console.log('AI interpretation worker started');
+}
+
+// Tests only: stop the sweep timer and refuse new work
+export function stopInterpretationWorker() {
+  started = false;
+  clearInterval(sweepTimer);
+  sweepTimer = null;
+  queue.length = 0;
+  queued.clear();
+}

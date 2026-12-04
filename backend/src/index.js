@@ -2,6 +2,7 @@ import pg from 'pg';
 import { config } from './config.js';
 import { setClient, query } from './db.js';
 import { createApp } from './app.js';
+import { startInterpretationWorker } from './lib/interpretation.js';
 
 if (!config.databaseUrl) {
   console.error('DATABASE_URL must be set before starting the server');
@@ -20,4 +21,5 @@ try {
 
 createApp().listen(config.port, () => {
   console.log(`API ready at http://localhost:${config.port}`);
+  startInterpretationWorker();
 });
