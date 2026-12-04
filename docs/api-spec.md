@@ -242,7 +242,10 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 |---|---|---|---|
 | GET | `/locations/:id/images` | `canEditLocation` | รายการ record ภาพ (ไม่รวม `status='deleted'`), `?page=&limit=` · ไม่ส่ง `line_user_id` ออก ส่ง `uploaded_by` (ชื่อ-นามสกุล) แทน |
 | GET | `/images/:id/file` | `canEditLocation` | ไฟล์ต้นฉบับ — **410 Gone** ถ้าถูกลบตาม retention แล้ว |
-| GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ผลแปลผล AI (อยู่ถาวร แม้ไฟล์ถูกลบ) |
+| GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ใช้ฟิลด์ `ai_result` ในรายการด้านบนแทนไปก่อน |
+| POST | `/images/:id/retry` | `canEditLocation` | สั่งแปลผลใหม่ (เฉพาะ `status='failed'`) -> 200 `{ data: { id, status: 'received' } }` · 404 ไม่พบ · 409 `NOT_RETRYABLE` ถ้าสถานะอื่น · 410 `GONE` ถ้าไฟล์ถูกลบแล้ว |
+
+**`ai_result` (implement แล้ว, เฟส 1):** แต่ละรายการใน `GET /locations/:id/images` มี `ai_result` เป็น `null` (ยังไม่มีผล) หรือ `{ status: 'success'|'low_confidence'|'failed', confidence, reason, brand_guess, readings, created_at }` · ผลแปลผลเป็นข้อมูลอ้างอิงเท่านั้น **ยังไม่เขียนลง `indicator_readings`** ไม่แสดงบนแผนที่
 
 **ไม่มี POST** — ภาพการตรวจวัดเข้าระบบทาง LINE webhook ทางเดียวตาม TOR v2 ข้อ 1.3.1 (`POST /locations/:id/image` ในข้อ 5 เป็นรูปหมุดบนแผนที่ คนละเรื่องกัน)
 
@@ -300,7 +303,7 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
      - ดาวน์โหลดไฟล์ด้วย `GET /v2/bot/message/{messageId}/content`, ตรวจชนิดจาก magic bytes และขนาด, เซฟด้วยชื่อ UUID
      - insert `images` (`status='received'`, `expires_at = now() + 24h`) แล้ว reply "บันทึกรูปที่จุด … แล้ว"
      - ล้มเหลว -> reply "บันทึกรูปไม่สำเร็จ กรุณาลองส่งรูปใหม่อีกครั้ง" (ลบไฟล์ที่เซฟไปแล้ว)
-   - **ยังไม่ทำ:** ส่งเข้าคิวแปลผล AI (`ai_image_results`, `indicator_readings` ที่ `source='ai'`)
+   - **ขั้นที่ 3 (เฟส 1):** รูปที่บันทึกแล้วเข้าคิวแปลผล AI (worker ใน process เดียว ทำทีละรูป, ปิดได้ด้วย `AI_PROVIDER=none`) และ reply "บันทึกรูปที่จุด … แล้ว ระบบกำลังแปลผล" · ผลลง `ai_image_results` และเปลี่ยน `images.status` · **ยังไม่ทำ:** เขียน `indicator_readings` ที่ `source='ai'`
 
 วิธีตั้งค่า LINE Developers และรายการทดสอบ: [docs/line-setup.md](line-setup.md)
 

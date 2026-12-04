@@ -71,8 +71,8 @@ sequenceDiagram
     W->>D: หา user จาก users.line_user_id แล้วใช้ users.line_location_id เป็นจุดปลายทาง (ถ้าไม่พบ/ยังไม่เลือกจุด -> reply ลิงก์ LIFF ให้ผูกบัญชีและเลือกจุด)
     W->>S: บันทึกไฟล์ /uploads/{locationId}/{yyyy-mm-dd}/{imageId}.jpg
     W->>D: insert images(location_id, line_user_id, user_id, line_message_id, file_path, received_at, expires_at=+24h)
-    W->>A: ส่งภาพไปแปลผล (ยังไม่ implement)
-    A->>D: insert ai_image_results + indicator_readings (source='ai')
+    W->>A: เข้าคิวแปลผล (worker ทีละรูป, AI_PROVIDER=none = ปิด)
+    A->>D: insert ai_image_results (เฟส 1; indicator_readings source='ai' ยังไม่ implement)
     Note over D,S: Cron ทุกชั่วโมง (ยังไม่ implement): หา images ที่ expires_at < now() และยังไม่ถูกลบ -> ลบไฟล์จริง, อัปเดต status='deleted', เก็บ row/ผลไว้ใน DB ต่อ
 ```
 
