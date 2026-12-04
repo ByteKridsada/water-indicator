@@ -8,6 +8,7 @@ process.env.ADMIN_EMAIL = 'admin@example.org';
 process.env.ADMIN_PASSWORD = 'admin-password-123';
 process.env.UPLOAD_DIR = './tmp-test-uploads-line';
 process.env.BCRYPT_ROUNDS = '4';
+process.env.AI_PROVIDER = 'none'; // isolate from backend/.env
 process.env.LINE_CHANNEL_SECRET = 'test-line-secret';
 process.env.LINE_LOGIN_CHANNEL_ID = 'test-login';
 process.env.LIFF_ID = '1234567890-TestLiff';
@@ -677,11 +678,16 @@ const fakeStrip = (obj) => ({
   interpret: async () => ({ text: JSON.stringify(obj) })
 });
 
-test('bot: stored photo reply mentions interpretation', async () => {
+test('bot: stored photo reply mentions interpretation only when AI is on', async (t) => {
+  t.after(() => setInterpreter(null));
   resetBot();
   const s = await setupLinked('interp-reply');
+  setInterpreter(fakeStrip({ is_test_strip: false, brand_guess: null, readings: [], notes: '' }));
   await postImageEvent(s.lineUserId);
   assert.equal(bot.replies.at(-1).texts[0], `บันทึกรูปที่จุด ${s.locationName} แล้ว ระบบกำลังแปลผล`);
+  setInterpreter(null);
+  await postImageEvent(s.lineUserId);
+  assert.equal(bot.replies.at(-1).texts[0], `บันทึกรูปที่จุด ${s.locationName} แล้ว`);
 });
 
 test('image list: ai_result null before interpretation, filled after', async (t) => {

@@ -13,6 +13,7 @@ const queued = new Set();
 let consumer = null; // promise of the running consumer loop, or null when idle
 let started = false;
 let sweepTimer = null;
+let rateLimited = false; // set by processImage when it defers because of a 429
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -60,6 +61,8 @@ export async function processImage(imageId) {
       ({ text } = await interpreter.interpret({ buffer, mimeType: detectImageType(buffer).mime }));
     } catch (err) {
       if (err instanceof AiRateLimitError) {
+        rateLimited = true;
+        console.warn(`AI rate limit hit on image ${imageId}, pausing until the next sweep: ${err.message}`);
         await setStatus(imageId, 'received');
         return 'deferred';
       }
@@ -90,8 +93,15 @@ async function consume() {
   while (queue.length > 0) {
     const id = queue.shift();
     queued.delete(id);
+    rateLimited = false;
     try {
-      await processImage(id);
+      if ((await processImage(id)) === 'deferred' && rateLimited) {
+        // Stop hammering a limited provider: drop the backlog, the next sweep re-enqueues it
+        queue.length = 0;
+        queued.clear();
+        rateLimited = false;
+        return;
+      }
     } catch (err) {
       console.error(`Interpretation worker error for image ${id}:`, err.message);
     }
@@ -134,9 +144,13 @@ export function startInterpretationWorker() {
     console.log('AI interpretation disabled (AI_PROVIDER=none)');
     return;
   }
-  if (started) return;
-  started = true;
+  if (sweepTimer) return;
+  // Accept enqueues only once the stale reset is done; earlier ones are dropped and the sweep finds them
+  started = false;
   resetStaleProcessing()
+    .then(() => {
+      started = true;
+    })
     .then(sweep)
     .catch((err) => console.error('Interpretation worker startup failed:', err.message));
   sweepTimer = setInterval(sweep, config.ai.sweepIntervalMs);

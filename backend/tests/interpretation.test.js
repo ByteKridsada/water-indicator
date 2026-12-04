@@ -7,6 +7,7 @@ process.env.ADMIN_EMAIL = 'admin@example.org';
 process.env.ADMIN_PASSWORD = 'admin-password-123';
 process.env.UPLOAD_DIR = './tmp-test-uploads-interp';
 process.env.BCRYPT_ROUNDS = '4';
+process.env.AI_PROVIDER = 'none'; // isolate from backend/.env
 
 const fs = await import('node:fs/promises');
 const path = await import('node:path');
@@ -237,10 +238,91 @@ test('queue processes serially', async () => {
     await query(`UPDATE images SET status='failed' WHERE status='received'`);
     const ids = [await makeImage(), await makeImage(), await makeImage()];
     worker.startInterpretationWorker();
-    ids.forEach((id) => worker.enqueueImage(id));
+    // the startup sweep enqueues the 3 received images (enqueues before it are dropped)
+    for (let i = 0; i < 400 && (await state(ids[2])).img !== 'processed'; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     await worker.drainQueue();
     for (const id of ids) assert.equal((await state(id)).img, 'processed');
     assert.equal(maxInFlight, 1);
+  } finally {
+    console.log = log;
+    worker.stopInterpretationWorker();
+    Object.assign(config.ai, saved);
+  }
+});
+
+test('rate limit stops the loop, clears the queue and leaves images received', async () => {
+  let calls = 0;
+  setInterpreter({
+    provider: 'fake',
+    model: 'm1',
+    interpret: async () => {
+      calls++;
+      throw new AiRateLimitError('quota');
+    }
+  });
+  const saved = { ...config.ai };
+  config.ai.minIntervalMs = 1;
+  config.ai.sweepIntervalMs = 60_000;
+  const log = console.log;
+  const warn = console.warn;
+  const warnings = [];
+  console.log = () => {};
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    await query(`UPDATE images SET status='failed' WHERE status='received'`);
+    const ids = [await makeImage(), await makeImage(), await makeImage()];
+    worker.startInterpretationWorker();
+    // the startup sweep enqueues the 3 received images
+    for (let i = 0; i < 200 && calls === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    await worker.drainQueue();
+    assert.equal(calls, 1);
+    for (const id of ids) {
+      const s = await state(id);
+      assert.equal(s.img, 'received');
+      assert.equal(s.results.length, 0);
+    }
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], new RegExp(String(ids[0])));
+  } finally {
+    console.log = log;
+    console.warn = warn;
+    worker.stopInterpretationWorker();
+    Object.assign(config.ai, saved);
+  }
+});
+
+test('enqueue before startup reset finishes is dropped', async () => {
+  let calls = 0;
+  setInterpreter({
+    provider: 'fake',
+    model: 'm1',
+    interpret: async () => {
+      calls++;
+      return { text: JSON.stringify(strip()) };
+    }
+  });
+  const saved = { ...config.ai };
+  config.ai.minIntervalMs = 1;
+  config.ai.sweepIntervalMs = 60_000;
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await query(`UPDATE images SET status='failed' WHERE status IN ('received','processing')`);
+    const id = await makeImage();
+    worker.startInterpretationWorker();
+    worker.enqueueImage(id); // reset has not resolved yet
+    await worker.drainQueue();
+    assert.equal(calls, 0);
+    assert.equal((await state(id)).img, 'received');
+    // the startup sweep then picks it up
+    for (let i = 0; i < 200 && (await state(id)).img !== 'processed'; i++) {
+      await worker.drainQueue();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal((await state(id)).img, 'processed');
+    assert.equal(calls, 1);
   } finally {
     console.log = log;
     worker.stopInterpretationWorker();

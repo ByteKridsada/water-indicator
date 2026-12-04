@@ -303,7 +303,7 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
      - ดาวน์โหลดไฟล์ด้วย `GET /v2/bot/message/{messageId}/content`, ตรวจชนิดจาก magic bytes และขนาด, เซฟด้วยชื่อ UUID
      - insert `images` (`status='received'`, `expires_at = now() + 24h`) แล้ว reply "บันทึกรูปที่จุด … แล้ว"
      - ล้มเหลว -> reply "บันทึกรูปไม่สำเร็จ กรุณาลองส่งรูปใหม่อีกครั้ง" (ลบไฟล์ที่เซฟไปแล้ว)
-   - **ขั้นที่ 3 (เฟส 1):** รูปที่บันทึกแล้วเข้าคิวแปลผล AI (worker ใน process เดียว ทำทีละรูป, ปิดได้ด้วย `AI_PROVIDER=none`) และ reply "บันทึกรูปที่จุด … แล้ว ระบบกำลังแปลผล" · ผลลง `ai_image_results` และเปลี่ยน `images.status` · **ยังไม่ทำ:** เขียน `indicator_readings` ที่ `source='ai'`
+   - **ขั้นที่ 3 (เฟส 1):** รูปที่บันทึกแล้วเข้าคิวแปลผล AI (worker ใน process เดียว ทำทีละรูป, ปิดได้ด้วย `AI_PROVIDER=none`) และ reply "บันทึกรูปที่จุด … แล้ว ระบบกำลังแปลผล" (ถ้าปิด AI ด้วย `AI_PROVIDER=none` จะ reply "บันทึกรูปที่จุด … แล้ว" เท่านั้น) · ผลลง `ai_image_results` และเปลี่ยน `images.status` · **ยังไม่ทำ:** เขียน `indicator_readings` ที่ `source='ai'`
 
 วิธีตั้งค่า LINE Developers และรายการทดสอบ: [docs/line-setup.md](line-setup.md)
 

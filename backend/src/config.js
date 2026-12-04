@@ -9,6 +9,17 @@ function required(key) {
   return value;
 }
 
+// Reads a numeric env var and fails at startup when it is not a usable number
+function numberFromEnv(key, fallback, { min, max, minInclusive = true }) {
+  const raw = process.env[key];
+  const value = raw === undefined || raw === '' ? fallback : Number(raw);
+  const aboveMin = minInclusive ? value >= min : value > min;
+  if (!Number.isFinite(value) || !aboveMin || (max !== undefined && value > max)) {
+    throw new Error(`invalid ${key}: ${raw}`);
+  }
+  return value;
+}
+
 // AI interpretation of test-strip photos; off by default so the app starts without it
 function readAiConfig() {
   const provider = process.env.AI_PROVIDER || 'none';
@@ -20,10 +31,10 @@ function readAiConfig() {
     provider,
     geminiApiKey: gemini ? required('GEMINI_API_KEY') : process.env.GEMINI_API_KEY || '',
     geminiModel: gemini ? required('GEMINI_MODEL') : process.env.GEMINI_MODEL || '',
-    minConfidence: Number(process.env.AI_MIN_CONFIDENCE || 0.5),
-    minIntervalMs: Number(process.env.AI_MIN_INTERVAL_MS || 4000),
-    sweepIntervalMs: Number(process.env.AI_SWEEP_INTERVAL_MS || 300000),
-    timeoutMs: Number(process.env.AI_TIMEOUT_MS || 60000)
+    minConfidence: numberFromEnv('AI_MIN_CONFIDENCE', 0.5, { min: 0, max: 1 }),
+    minIntervalMs: numberFromEnv('AI_MIN_INTERVAL_MS', 4000, { min: 0 }),
+    sweepIntervalMs: numberFromEnv('AI_SWEEP_INTERVAL_MS', 300000, { min: 0, minInclusive: false }),
+    timeoutMs: numberFromEnv('AI_TIMEOUT_MS', 60000, { min: 0, minInclusive: false })
   };
 }
 
