@@ -63,3 +63,9 @@ export async function fetchLocationPhotoUrl(fileUrl) {
   const response = await apiClient.get(path, { responseType: 'blob' });
   return URL.createObjectURL(response.data);
 }
+
+// Ask the server to queue a failed photo for AI interpretation again.
+export async function retryImageInterpretation(imageId) {
+  const { data } = await apiClient.post(`/images/${imageId}/retry`);
+  return data.data;
+}
