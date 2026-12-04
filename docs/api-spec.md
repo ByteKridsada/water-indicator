@@ -1,6 +1,6 @@
 # REST API Spec — ระบบรายงานคุณภาพน้ำและแผนที่แสดงผลเชิงพื้นที่
 
-อ้างอิง [db/schema.sql](../db/schema.sql) และ [docs/architecture.md](architecture.md)
+อ้างอิง [TOR v2](tor.md), [db/schema.sql](../db/schema.sql) และ [docs/architecture.md](architecture.md)
 Base path: `/api/v1` · Content-Type: `application/json` · เวลาเป็น ISO 8601 (timestamptz)
 
 ---
@@ -244,7 +244,7 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 | GET | `/images/:id/file` | `canEditLocation` | ไฟล์ต้นฉบับ — **410 Gone** ถ้าถูกลบตาม retention แล้ว |
 | GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ผลแปลผล AI (อยู่ถาวร แม้ไฟล์ถูกลบ) |
 
-**ไม่มี POST** — ภาพการตรวจวัดเข้าระบบทาง LINE webhook ทางเดียวตาม TOR ข้อ 2.3 (`POST /locations/:id/image` ในข้อ 5 เป็นรูปหมุดบนแผนที่ คนละเรื่องกัน)
+**ไม่มี POST** — ภาพการตรวจวัดเข้าระบบทาง LINE webhook ทางเดียวตาม TOR v2 ข้อ 1.3.1 (`POST /locations/:id/image` ในข้อ 5 เป็นรูปหมุดบนแผนที่ คนละเรื่องกัน)
 
 ไฟล์ถูกเสิร์ฟผ่าน endpoint นี้เท่านั้น **ไม่ expose โฟลเดอร์ `/uploads` เป็น static path** — ไม่งั้นใครเดา path ถูกก็ดูภาพของจุดอื่นได้โดยไม่ผ่านการตรวจสิทธิ์
 
@@ -308,7 +308,7 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
 
 ## 10. Scheduled Job — 24h retention
 
-ไม่ใช่ endpoint แต่เป็นส่วนที่ต้อง implement ให้ตรงกับ TOR ข้อ 2.3 (4)
+ไม่ใช่ endpoint แต่เป็นส่วนที่ต้อง implement ให้ตรงกับ TOR v2 ข้อ 1.3.4
 
 ```
 ทุก 1 ชั่วโมง:
