@@ -1,0 +1,124 @@
+import { useEffect, useRef } from 'react';
+import { formatDateTime, timeAgo } from '../lib/format.js';
+
+const FAILURE_REASONS = {
+  not_a_strip: 'ไม่พบแถบวัดในรูป',
+  file_missing: 'ไม่พบไฟล์รูป',
+  invalid_output: 'AI ตอบกลับในรูปแบบที่อ่านไม่ได้',
+};
+
+// The photo and what AI read from it, side by side so the values can be checked by eye.
+// The parent renders this only while a tile is open and unmounts it on onClose.
+export function AiResultDialog({ image, src, status, pill, uploader, retrying, retryError, onRetry, onClose }) {
+  const dialogRef = useRef(null);
+
+  // Open as a modal on mount ≈ presenting a .sheet in SwiftUI (same pattern as UserEditDialog).
+  // No cleanup close(): it would fire "close" and unmount the dialog again under StrictMode.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  function handleBackdropClick(e) {
+    // the dialog element has no padding, so a click whose target is the dialog itself hit the backdrop
+    if (e.target === dialogRef.current) dialogRef.current.close();
+  }
+
+  const aiResult = image.ai_result;
+  const readings = status === 'processed' ? (aiResult?.readings ?? []) : [];
+  const titleId = `ai-result-title-${image.id}`;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="dialog dialog--result"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={handleBackdropClick}
+    >
+      <div className="dialog__body ai-result">
+        <header className="ai-result__header">
+          <div>
+            <h2 className="dialog__title" id={titleId}>
+              ผลแปลจาก AI
+            </h2>
+            <p className="ai-result__meta">
+              <time dateTime={image.received_at}>
+                {formatDateTime(image.received_at)} ({timeAgo(image.received_at)})
+              </time>
+              {uploader && <span>ส่งโดย {uploader}</span>}
+            </p>
+          </div>
+          <button type="button" className="btn btn--quiet btn--small" onClick={() => dialogRef.current?.close()}>
+            ปิด
+          </button>
+        </header>
+
+        <div className="ai-result__columns">
+          <div className="ai-result__photo">
+            {src ? (
+              <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
+            ) : (
+              <span className="photo-tile__placeholder">ยังไม่มีรูปให้แสดง</span>
+            )}
+          </div>
+
+          <div className="ai-result__detail">
+            {pill && (
+              <span className={`pill ${pill.className}`}>
+                {(status === 'received' || status === 'processing') && <span className="spinner" aria-hidden="true" />}
+                {pill.text}
+              </span>
+            )}
+
+            {status === 'failed' && (
+              <>
+                <p>{FAILURE_REASONS[aiResult?.reason] ?? 'เกิดข้อผิดพลาดระหว่างแปลผล'}</p>
+                <button type="button" className="btn btn--outline" onClick={onRetry} disabled={retrying}>
+                  {retrying ? 'กำลังส่งคำสั่ง...' : 'แปลผลใหม่'}
+                </button>
+              </>
+            )}
+
+            {(status === 'received' || status === 'processing') && (
+              <div className="ai-progress" role="status">
+                <p>AI กำลังอ่านค่าจากรูป อาจใช้เวลาราว 1–2 นาที</p>
+                <span className="ai-progress__bar" aria-hidden="true" />
+                <p className="hint">ผลจะแสดงที่นี่ทันทีเมื่อเสร็จ ไม่ต้องรีเฟรชหน้า</p>
+              </div>
+            )}
+
+            {retryError && (
+              <p className="form-error" role="alert">
+                {retryError}
+              </p>
+            )}
+
+            {readings.length > 0 && (
+              <>
+                {aiResult.brand_guess && <p className="hint">ยี่ห้อที่ AI คาด: {aiResult.brand_guess}</p>}
+                <h3 className="dialog__section-title">ค่าที่อ่านได้ {readings.length} รายการ</h3>
+                <p className="hint">ค่าจาก AI เป็นค่าประมาณ ยังไม่ถูกบันทึกเป็นค่าตัวชี้วัด</p>
+                <ul className="ai-readings">
+                  {readings.map((r, i) => {
+                    const percent = Math.round(r.confidence * 100);
+                    return (
+                      <li key={`${r.parameter}-${i}`} className="ai-reading">
+                        <span className="ai-reading__name">{r.parameter}</span>
+                        <span className={`ai-reading__value${r.value == null ? ' ai-reading__value--text' : ''}`}>
+                          <span className={r.value == null ? undefined : 'num'}>{r.value_text}</span>
+                          {r.unit && <small>{r.unit}</small>}
+                        </span>
+                        <span className="ai-reading__confidence">มั่นใจ {percent}%</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </dialog>
+  );
+}

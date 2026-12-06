@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'react';
 import { fetchLocationPhotoUrl, listLocationImages, retryImageInterpretation } from '../api/locations.js';
 import { formatDateTime, timeAgo } from '../lib/format.js';
-
-const FAILURE_REASONS = {
-  not_a_strip: 'ไม่พบแถบวัดในรูป',
-  file_missing: 'ไม่พบไฟล์รูป',
-  invalid_output: 'AI ตอบกลับในรูปแบบที่อ่านไม่ได้',
-};
+import { AiResultDialog } from './AiResultDialog.jsx';
 
 // Pick the pill from images.status first: after a retry the image is "received" while its
 // latest ai_result is still the old failed one. ai_result only decides once it is processed.
 function statusPill(status, aiResult) {
-  if (status === 'received' || status === 'processing') return { text: 'รอแปลผล', className: 'pill--neutral' };
+  if (isPending(status)) return { text: 'รอแปลผล', className: 'pill--neutral' };
   if (status === 'failed') return { text: 'แปลผลไม่สำเร็จ', className: 'pill--neutral' };
   if (status === 'processed' && aiResult) {
     if (aiResult.status === 'success') return { text: 'แปลผลแล้ว', className: 'pill--teal' };
@@ -22,15 +17,20 @@ function statusPill(status, aiResult) {
   return null;
 }
 
+const isPending = (status) => status === 'received' || status === 'processing';
+// how often the list refreshes while AI is still working
+const POLL_MS = 4000;
+
 // One thumbnail. It loads its own blob and revokes the object URL on unmount, like a
 // SwiftUI view owning an image loader that is released when the view goes away.
-function Photo({ image }) {
+function Photo({ image, onRetried }) {
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
-  // local copy so a successful retry can flip the tile to "received" without a refetch
-  const [status, setStatus] = useState(image.status);
+  // status comes from the parent list, which polls while any image is waiting for AI
+  const status = image.status;
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState('');
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,7 +60,7 @@ function Photo({ image }) {
     setRetryError('');
     try {
       await retryImageInterpretation(image.id);
-      setStatus('received');
+      onRetried(image.id);
     } catch (err) {
       setRetryError(err.message || 'สั่งแปลผลใหม่ไม่สำเร็จ');
     } finally {
@@ -68,57 +68,48 @@ function Photo({ image }) {
     }
   }
 
-  const aiResult = image.ai_result;
-  const pill = statusPill(status, aiResult);
-  const readings = status === 'processed' ? (aiResult?.readings ?? []) : [];
+  const pending = isPending(status);
+  const pill = statusPill(status, image.ai_result);
+  const readingCount = status === 'processed' ? (image.ai_result?.readings?.length ?? 0) : 0;
+  // the tile only summarizes; readings, failure reason and retry live in the dialog
+  const action = readingCount > 0 ? `ดูผลแปล ${readingCount} ค่า` : status === 'failed' ? 'ดูรายละเอียด' : 'ดูรูป';
 
   return (
     <li className="photo-tile">
-      <div className="photo-tile__frame">
-        {src ? (
-          <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
-        ) : (
-          <span className="photo-tile__placeholder">{failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}</span>
+      <button type="button" className="photo-tile__open" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <span className="photo-tile__frame">
+          {src ? (
+            <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
+          ) : (
+            <span className="photo-tile__placeholder">{failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}</span>
+          )}
+        </span>
+        <span className="photo-tile__meta">
+          <time dateTime={image.received_at} title={formatDateTime(image.received_at)}>
+            {timeAgo(image.received_at)}
+          </time>
+          {uploader && <span>{uploader}</span>}
+        </span>
+        {pill && (
+          <span className={`pill ${pill.className}`}>
+            {pending && <span className="spinner" aria-hidden="true" />}
+            {pill.text}
+          </span>
         )}
-      </div>
-      <div className="photo-tile__meta">
-        <time dateTime={image.received_at} title={formatDateTime(image.received_at)}>
-          {timeAgo(image.received_at)}
-        </time>
-        {uploader && <span>{uploader}</span>}
-      </div>
-      {pill && (
-        <div className="photo-tile__ai">
-          <span className={`pill ${pill.className}`}>{pill.text}</span>
-          {status === 'failed' && (
-            <span className="photo-tile__note">
-              {FAILURE_REASONS[aiResult?.reason] ?? 'เกิดข้อผิดพลาดระหว่างแปลผล'}
-            </span>
-          )}
-          {readings.length > 0 && (
-            <>
-              <ul className="photo-tile__readings">
-                {readings.map((r, i) => (
-                  <li key={`${r.parameter}-${i}`}>
-                    {r.parameter}: {r.value_text}
-                    {r.unit ? ` ${r.unit}` : ''}
-                  </li>
-                ))}
-              </ul>
-              <span className="photo-tile__note">ค่าจาก AI เป็นค่าประมาณ ยังไม่ถูกบันทึกเป็นค่าตัวชี้วัด</span>
-            </>
-          )}
-          {status === 'failed' && (
-            <button type="button" className="btn btn--outline" onClick={handleRetry} disabled={retrying}>
-              แปลผลใหม่
-            </button>
-          )}
-          {retryError && (
-            <span className="form-error" role="alert">
-              {retryError}
-            </span>
-          )}
-        </div>
+        <span className="photo-tile__action">{action}</span>
+      </button>
+      {open && (
+        <AiResultDialog
+          image={image}
+          src={src}
+          status={status}
+          pill={pill}
+          uploader={uploader}
+          retrying={retrying}
+          retryError={retryError}
+          onRetry={handleRetry}
+          onClose={() => setOpen(false)}
+        />
       )}
     </li>
   );
@@ -148,6 +139,28 @@ export function LineImagesCard({ locationId }) {
     };
   }, [locationId]);
 
+  // Poll while any photo waits for AI, stop once all settled: ≈ a Timer that invalidates itself.
+  // A failed poll is ignored; the next tick tries again.
+  const hasPending = images.some((image) => isPending(image.status));
+  useEffect(() => {
+    if (!hasPending) return undefined;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      listLocationImages(locationId)
+        .then((body) => !cancelled && setImages(body.data ?? []))
+        .catch(() => {});
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hasPending, locationId]);
+
+  // the retry route already flipped the row to "received"; mirror it so polling starts at once
+  function markRetried(id) {
+    setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'received' } : image)));
+  }
+
   return (
     <section className="card" aria-labelledby="line-images-title">
       <div>
@@ -170,7 +183,7 @@ export function LineImagesCard({ locationId }) {
         <>
           <ul className="photo-grid">
             {images.map((image) => (
-              <Photo key={image.id} image={image} />
+              <Photo key={image.id} image={image} onRetried={markRetried} />
             ))}
           </ul>
           {total > images.length && <p className="hint">แสดง {images.length} จาก {total} รูป</p>}
