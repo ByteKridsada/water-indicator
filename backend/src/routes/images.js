@@ -5,6 +5,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { assertCanEditLocation } from '../lib/authz.js';
 import { resolveUpload } from '../lib/uploads.js';
 import { enqueueImage } from '../lib/interpretation.js';
+import { getInterpreter } from '../lib/ai/index.js';
 
 // mounted at /api/v1/locations/:locationId/images
 export const locationImages = Router({ mergeParams: true });
@@ -14,6 +15,9 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20)
 });
 
+// Failure reasons the client may see; anything else (older rows hold raw provider text) is reported generically
+const KNOWN_REASONS = new Set(['not_a_strip', 'file_missing', 'invalid_output', 'provider_error']);
+
 // Shapes the latest ai_image_results row; raw_response itself is never exposed
 function toAiResult(r) {
   if (!r.ai_status) return null;
@@ -22,7 +26,7 @@ function toAiResult(r) {
   return {
     status: r.ai_status,
     confidence: r.ai_confidence === null ? null : Number(r.ai_confidence),
-    reason: failed ? (raw.error ?? null) : null,
+    reason: failed ? (KNOWN_REASONS.has(raw.error) ? raw.error : 'provider_error') : null,
     brand_guess: failed ? null : (raw.output?.brand_guess ?? null),
     readings: failed ? [] : (raw.output?.readings ?? []),
     created_at: r.ai_created_at
@@ -70,7 +74,8 @@ locationImages.get('/', async (req, res, next) => {
         uploaded_by: r.user_id ? { first_name: r.first_name, last_name: r.last_name } : null,
         ai_result: toAiResult(r)
       })),
-      meta: { page, limit, total: total.n }
+      // ai_enabled lets the UI stop waiting for results when AI_PROVIDER=none
+      meta: { page, limit, total: total.n, ai_enabled: getInterpreter() !== null }
     });
   } catch (err) {
     next(err);

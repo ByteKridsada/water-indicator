@@ -5,11 +5,12 @@ const FAILURE_REASONS = {
   not_a_strip: 'ไม่พบแถบวัดในรูป',
   file_missing: 'ไม่พบไฟล์รูป',
   invalid_output: 'AI ตอบกลับในรูปแบบที่อ่านไม่ได้',
+  provider_error: 'AI ตอบไม่สำเร็จหรือใช้เวลานานเกินไป ลองแปลผลใหม่อีกครั้ง',
 };
 
 // The photo and what AI read from it, side by side so the values can be checked by eye.
 // The parent renders this only while a tile is open and unmounts it on onClose.
-export function AiResultDialog({ image, src, status, pill, uploader, retrying, retryError, onRetry, onClose }) {
+export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, onClose }) {
   const dialogRef = useRef(null);
 
   // Open as a modal on mount ≈ presenting a .sheet in SwiftUI (same pattern as UserEditDialog).
@@ -26,6 +27,8 @@ export function AiResultDialog({ image, src, status, pill, uploader, retrying, r
 
   const aiResult = image.ai_result;
   const readings = status === 'processed' ? (aiResult?.readings ?? []) : [];
+  const pendingStatus = status === 'received' || status === 'processing';
+  const waiting = aiEnabled && pendingStatus;
   const titleId = `ai-result-title-${image.id}`;
 
   return (
@@ -66,7 +69,7 @@ export function AiResultDialog({ image, src, status, pill, uploader, retrying, r
           <div className="ai-result__detail">
             {pill && (
               <span className={`pill ${pill.className}`}>
-                {(status === 'received' || status === 'processing') && <span className="spinner" aria-hidden="true" />}
+                {waiting && <span className="spinner" aria-hidden="true" />}
                 {pill.text}
               </span>
             )}
@@ -80,13 +83,15 @@ export function AiResultDialog({ image, src, status, pill, uploader, retrying, r
               </>
             )}
 
-            {(status === 'received' || status === 'processing') && (
+            {waiting && (
               <div className="ai-progress" role="status">
                 <p>AI กำลังอ่านค่าจากรูป อาจใช้เวลาราว 1–2 นาที</p>
                 <span className="ai-progress__bar" aria-hidden="true" />
                 <p className="hint">ผลจะแสดงที่นี่ทันทีเมื่อเสร็จ ไม่ต้องรีเฟรชหน้า</p>
               </div>
             )}
+
+            {!aiEnabled && pendingStatus && <p className="hint">ยังไม่ได้เปิดใช้การแปลผลด้วย AI รูปนี้จะยังไม่มีผลแปล</p>}
 
             {retryError && (
               <p className="form-error" role="alert">

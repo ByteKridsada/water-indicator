@@ -15,6 +15,11 @@ let started = false;
 let sweepTimer = null;
 let startGeneration = 0; // bumped by start and stop so a stale startup chain can be ignored
 let rateLimited = false; // set by processImage when it defers because of a 429
+let lastCallEnd = 0; // when the previous image finished, so the minimum gap holds even after the queue ran dry
+// Unexpected DB/filesystem failures per image. Past the cap the image is marked failed instead of
+// being re-sent to the provider on every sweep forever.
+const MAX_UNEXPECTED_FAILURES = 3;
+const unexpectedFailures = new Map();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -67,7 +72,8 @@ export async function processImage(imageId) {
         await setStatus(imageId, 'received');
         return 'deferred';
       }
-      return await fail(imageId, interpreter, { error: err.message });
+      // The client only ever sees the code; the provider's own text stays in raw_response.detail
+      return await fail(imageId, interpreter, { error: 'provider_error', detail: err.message });
     }
 
     const parsed = parseInterpretation(text);
@@ -81,10 +87,18 @@ export async function processImage(imageId) {
     const status = confidence < config.ai.minConfidence ? 'low_confidence' : 'success';
     await saveResult(imageId, interpreter, status, { model: interpreter.model, output }, confidence);
     await setStatus(imageId, 'processed');
+    unexpectedFailures.delete(imageId);
     return 'processed';
   } catch (err) {
     // Unexpected DB or filesystem failure: hand the row back so the sweep retries it
-    console.error(`Interpretation of image ${imageId} failed unexpectedly:`, err.message);
+    const attempts = (unexpectedFailures.get(imageId) ?? 0) + 1;
+    console.error(`Interpretation of image ${imageId} failed unexpectedly (attempt ${attempts}):`, err.message);
+    if (attempts >= MAX_UNEXPECTED_FAILURES) {
+      unexpectedFailures.delete(imageId);
+      await setStatus(imageId, 'failed').catch(() => {});
+      return 'failed';
+    }
+    unexpectedFailures.set(imageId, attempts);
     await setStatus(imageId, 'received').catch(() => {});
     return 'deferred';
   }
@@ -95,6 +109,8 @@ async function consume() {
     const id = queue.shift();
     queued.delete(id);
     rateLimited = false;
+    const wait = config.ai.minIntervalMs - (Date.now() - lastCallEnd);
+    if (wait > 0) await sleep(wait);
     try {
       if ((await processImage(id)) === 'deferred' && rateLimited) {
         // Stop hammering a limited provider: drop the backlog, the next sweep re-enqueues it
@@ -105,8 +121,9 @@ async function consume() {
       }
     } catch (err) {
       console.error(`Interpretation worker error for image ${id}:`, err.message);
+    } finally {
+      lastCallEnd = Date.now();
     }
-    if (queue.length > 0) await sleep(config.ai.minIntervalMs);
   }
 }
 
@@ -170,4 +187,6 @@ export function stopInterpretationWorker() {
   sweepTimer = null;
   queue.length = 0;
   queued.clear();
+  unexpectedFailures.clear();
+  lastCallEnd = 0;
 }

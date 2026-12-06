@@ -5,7 +5,9 @@ import { AiResultDialog } from './AiResultDialog.jsx';
 
 // Pick the pill from images.status first: after a retry the image is "received" while its
 // latest ai_result is still the old failed one. ai_result only decides once it is processed.
-function statusPill(status, aiResult) {
+function statusPill(status, aiResult, aiEnabled) {
+  // with AI switched off nothing will ever process the photo, so don't promise a result
+  if (isPending(status) && !aiEnabled) return null;
   if (isPending(status)) return { text: 'รอแปลผล', className: 'pill--neutral' };
   if (status === 'failed') return { text: 'แปลผลไม่สำเร็จ', className: 'pill--neutral' };
   if (status === 'processed' && aiResult) {
@@ -23,7 +25,7 @@ const POLL_MS = 4000;
 
 // One thumbnail. It loads its own blob and revokes the object URL on unmount, like a
 // SwiftUI view owning an image loader that is released when the view goes away.
-function Photo({ image, onRetried }) {
+function Photo({ image, aiEnabled, onRetried }) {
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
   // status comes from the parent list, which polls while any image is waiting for AI
@@ -68,8 +70,8 @@ function Photo({ image, onRetried }) {
     }
   }
 
-  const pending = isPending(status);
-  const pill = statusPill(status, image.ai_result);
+  const pending = aiEnabled && isPending(status);
+  const pill = statusPill(status, image.ai_result, aiEnabled);
   const readingCount = status === 'processed' ? (image.ai_result?.readings?.length ?? 0) : 0;
   // the tile only summarizes; readings, failure reason and retry live in the dialog
   const action = readingCount > 0 ? `ดูผลแปล ${readingCount} ค่า` : status === 'failed' ? 'ดูรายละเอียด' : 'ดูรูป';
@@ -103,6 +105,7 @@ function Photo({ image, onRetried }) {
           image={image}
           src={src}
           status={status}
+          aiEnabled={aiEnabled}
           pill={pill}
           uploader={uploader}
           retrying={retrying}
@@ -120,6 +123,7 @@ function Photo({ image, onRetried }) {
 export function LineImagesCard({ locationId }) {
   const [images, setImages] = useState([]);
   const [total, setTotal] = useState(0);
+  const [aiEnabled, setAiEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -131,6 +135,7 @@ export function LineImagesCard({ locationId }) {
         if (cancelled) return;
         setImages(body.data ?? []);
         setTotal(body.meta?.total ?? 0);
+        setAiEnabled(body.meta?.ai_enabled ?? true);
       })
       .catch((err) => !cancelled && setError(err.message || 'โหลดรูปไม่สำเร็จ'))
       .finally(() => !cancelled && setLoading(false));
@@ -141,7 +146,7 @@ export function LineImagesCard({ locationId }) {
 
   // Poll while any photo waits for AI, stop once all settled: ≈ a Timer that invalidates itself.
   // A failed poll is ignored; the next tick tries again.
-  const hasPending = images.some((image) => isPending(image.status));
+  const hasPending = aiEnabled && images.some((image) => isPending(image.status));
   useEffect(() => {
     if (!hasPending) return undefined;
     let cancelled = false;
@@ -168,7 +173,7 @@ export function LineImagesCard({ locationId }) {
           รูปที่ส่งผ่าน LINE
         </h2>
         <p className="hint" style={{ marginTop: 4 }}>
-          รูปที่สมาชิกส่งเข้ามาทาง LINE สำหรับจุดนี้ ระบบส่งรูปให้ AI อ่านค่าอัตโนมัติ ขณะนี้ระบบยังไม่ลบรูปอัตโนมัติ
+          รูปที่สมาชิกส่งเข้ามาทาง LINE สำหรับจุดนี้ {aiEnabled ? 'ระบบส่งรูปให้ AI อ่านค่าอัตโนมัติ' : 'ขณะนี้ยังไม่ได้เปิดใช้การแปลผลด้วย AI'} ขณะนี้ระบบยังไม่ลบรูปอัตโนมัติ
         </p>
       </div>
       {loading ? (
@@ -183,7 +188,7 @@ export function LineImagesCard({ locationId }) {
         <>
           <ul className="photo-grid">
             {images.map((image) => (
-              <Photo key={image.id} image={image} onRetried={markRetried} />
+              <Photo key={image.id} image={image} aiEnabled={aiEnabled} onRetried={markRetried} />
             ))}
           </ul>
           {total > images.length && <p className="hint">แสดง {images.length} จาก {total} รูป</p>}

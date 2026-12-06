@@ -593,7 +593,7 @@ test('image list: newest first, uploaded_by, paging, no line_user_id, authz', as
   assert.deepEqual(res.data.data[0].uploaded_by, { first_name: 'สุชาดา', last_name: 'อินทร' });
   assert.equal(res.data.data[1].uploaded_by, null);
   assert.equal(res.data.data[0].file_url, `/api/v1/images/${b.id}/file`);
-  assert.deepEqual(res.data.meta, { page: 1, limit: 20, total: 2 });
+  assert.deepEqual(res.data.meta, { page: 1, limit: 20, total: 2, ai_enabled: false });
   assert.ok(!JSON.stringify(res.data).includes('line_user_id'));
   assert.ok(!JSON.stringify(res.data).includes(s.lineUserId));
 
@@ -734,6 +734,25 @@ test('image list: failed result exposes reason, not raw text', async (t) => {
   assert.equal(item.ai_result.brand_guess, null);
   assert.ok(!JSON.stringify(item).includes('SECRET-NOTE'));
   assert.ok(!('raw_response' in item.ai_result));
+});
+
+test('image list: provider text never reaches the client; meta says whether AI is on', async (t) => {
+  t.after(() => setInterpreter(null));
+  const s = await setupLinked('interp-sanitize');
+  const { row } = await postImageEvent(s.lineUserId);
+  await one(`UPDATE images SET status = 'failed' WHERE id = $1 RETURNING id`, [row.id]);
+  await one(
+    `INSERT INTO ai_image_results (image_id, ai_provider, status, raw_response) VALUES ($1, 'fake:m', 'failed', $2) RETURNING id`,
+    [row.id, JSON.stringify({ error: 'Gemini request failed: key=SECRET-KEY' })]
+  );
+  const member = await loginMember(s);
+  const list = (await call(`/api/v1/locations/${s.locationId}/images`, { token: member })).data;
+  assert.equal(list.data[0].ai_result.reason, 'provider_error');
+  assert.ok(!JSON.stringify(list).includes('SECRET-KEY'));
+  assert.equal(list.meta.ai_enabled, false);
+  setInterpreter(fakeStrip({ is_test_strip: true, brand_guess: null, readings: [], notes: '' }));
+  const on = (await call(`/api/v1/locations/${s.locationId}/images`, { token: member })).data;
+  assert.equal(on.meta.ai_enabled, true);
 });
 
 test('retry: failed -> received, 409 for processed, 410 when file gone, 403 outsider, 404 unknown', async () => {

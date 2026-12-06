@@ -115,7 +115,7 @@ test('rate limited -> back to received', async () => {
   assert.equal(await readingCount(), before);
 });
 
-test('interpreter error -> failed with message', async () => {
+test('interpreter error -> failed with provider_error code, raw text kept as detail', async () => {
   setInterpreter({ provider: 'fake', model: 'm1', interpret: async () => { throw new Error('boom'); } });
   const before = await readingCount();
   const id = await makeImage();
@@ -124,7 +124,8 @@ test('interpreter error -> failed with message', async () => {
   assert.equal(s.img, 'failed');
   assert.equal(s.results.length, 1);
   assert.equal(s.results[0].status, 'failed');
-  assert.equal(s.results[0].raw_response.error, 'boom');
+  assert.equal(s.results[0].raw_response.error, 'provider_error');
+  assert.equal(s.results[0].raw_response.detail, 'boom');
   assert.equal(s.results[0].raw_response.model, 'm1');
   assert.equal(await readingCount(), before);
 });
@@ -365,6 +366,66 @@ test('startup reset failure still starts the worker', async () => {
     pglite.query = realQuery;
     console.log = log;
     console.error = error;
+    worker.stopInterpretationWorker();
+    Object.assign(config.ai, saved);
+  }
+});
+
+test('repeated unexpected failures end in failed instead of retrying forever', async () => {
+  const err = console.error;
+  console.error = () => {};
+  // a provider whose metadata blows up after the call, so the failure happens outside the provider try block
+  setInterpreter({
+    get provider() {
+      throw new Error('db down');
+    },
+    model: 'm1',
+    interpret: async () => ({ text: JSON.stringify(strip()) })
+  });
+  try {
+    const id = await makeImage();
+    assert.equal(await worker.processImage(id), 'deferred');
+    assert.equal((await state(id)).img, 'received');
+    assert.equal(await worker.processImage(id), 'deferred');
+    assert.equal(await worker.processImage(id), 'failed');
+    assert.equal((await state(id)).img, 'failed');
+  } finally {
+    console.error = err;
+  }
+});
+
+test('minimum interval holds between images enqueued after the queue went idle', async () => {
+  const starts = [];
+  setInterpreter({
+    provider: 'fake',
+    model: 'm1',
+    interpret: async () => {
+      starts.push(Date.now());
+      return { text: JSON.stringify(strip()) };
+    }
+  });
+  const saved = { ...config.ai };
+  config.ai.minIntervalMs = 150;
+  config.ai.sweepIntervalMs = 60_000;
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await query(`UPDATE images SET status='failed' WHERE status='received'`);
+    const a = await makeImage();
+    const b = await makeImage();
+    await query(`UPDATE images SET status='failed' WHERE id IN ($1,$2)`, [a, b]);
+    worker.startInterpretationWorker();
+    await new Promise((r) => setTimeout(r, 80)); // let the startup reset finish
+    await query(`UPDATE images SET status='received' WHERE id=$1`, [a]);
+    worker.enqueueImage(a);
+    await worker.drainQueue();
+    await query(`UPDATE images SET status='received' WHERE id=$1`, [b]);
+    worker.enqueueImage(b);
+    await worker.drainQueue();
+    assert.equal(starts.length, 2);
+    assert.ok(starts[1] - starts[0] >= 140, `gap was ${starts[1] - starts[0]} ms`);
+  } finally {
+    console.log = log;
     worker.stopInterpretationWorker();
     Object.assign(config.ai, saved);
   }

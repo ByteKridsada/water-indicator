@@ -245,7 +245,8 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 | GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ใช้ฟิลด์ `ai_result` ในรายการด้านบนแทนไปก่อน |
 | POST | `/images/:id/retry` | `canEditLocation` | สั่งแปลผลใหม่ (เฉพาะ `status='failed'`) -> 200 `{ data: { id, status: 'received' } }` · 404 ไม่พบ · 409 `NOT_RETRYABLE` ถ้าสถานะอื่น · 410 `GONE` ถ้าไฟล์ถูกลบแล้ว |
 
-**`ai_result` (implement แล้ว, เฟส 1):** แต่ละรายการใน `GET /locations/:id/images` มี `ai_result` เป็น `null` (ยังไม่มีผล) หรือ `{ status: 'success'|'low_confidence'|'failed', confidence, reason, brand_guess, readings, created_at }` · ผลแปลผลเป็นข้อมูลอ้างอิงเท่านั้น **ยังไม่เขียนลง `indicator_readings`** ไม่แสดงบนแผนที่
+**`ai_result` (implement แล้ว, เฟส 1):** แต่ละรายการใน `GET /locations/:id/images` มี `ai_result` เป็น `null` (ยังไม่มีผล) หรือ `{ status: 'success'|'low_confidence'|'failed', confidence, reason, brand_guess, readings, created_at }` · `reason` เป็นรหัสเท่านั้น: `not_a_strip` · `file_missing` · `invalid_output` · `provider_error` (ข้อความดิบจาก provider เก็บใน `raw_response.detail` ไม่ส่งให้ client) · `meta.ai_enabled` บอกว่าเปิด AI อยู่หรือไม่ (`false` เมื่อ `AI_PROVIDER=none` หน้าเว็บจึงไม่รอผล) · worker ลองซ้ำเมื่อเกิดข้อผิดพลาดที่ไม่คาดคิดสูงสุด 3 ครั้งแล้วตั้งสถานะ `failed` · เว้นช่วงระหว่างการเรียก AI ตาม `AI_MIN_INTERVAL_MS` แม้คิวว่างไปแล้ว
+  ผลแปลผลเป็นข้อมูลอ้างอิงเท่านั้น **ยังไม่เขียนลง `indicator_readings`** ไม่แสดงบนแผนที่
 
 **ไม่มี POST** — ภาพการตรวจวัดเข้าระบบทาง LINE webhook ทางเดียวตาม TOR v2 ข้อ 1.3.1 (`POST /locations/:id/image` ในข้อ 5 เป็นรูปหมุดบนแผนที่ คนละเรื่องกัน)
 
