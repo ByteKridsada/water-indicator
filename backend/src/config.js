@@ -34,7 +34,7 @@ function readAiConfig() {
     minConfidence: numberFromEnv('AI_MIN_CONFIDENCE', 0.5, { min: 0, max: 1 }),
     minIntervalMs: numberFromEnv('AI_MIN_INTERVAL_MS', 4000, { min: 0 }),
     sweepIntervalMs: numberFromEnv('AI_SWEEP_INTERVAL_MS', 300000, { min: 0, minInclusive: false }),
-    timeoutMs: numberFromEnv('AI_TIMEOUT_MS', 60000, { min: 0, minInclusive: false })
+    timeoutMs: numberFromEnv('AI_TIMEOUT_MS', 180000, { min: 0, minInclusive: false })
   };
 }
 

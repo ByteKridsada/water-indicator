@@ -87,7 +87,7 @@ cloudflared tunnel --url http://localhost:8080
 ## Gemini (แปลผลรูปด้วย AI, ไม่บังคับ)
 
 1. สร้าง API key ที่ aistudio.google.com
-2. ใส่ใน `.env`: `AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=<ชื่อโมเดล>` (ไม่มีค่าเริ่มต้น) แล้วรีสตาร์ท api · ถ้าไม่ตั้ง `AI_PROVIDER` ระบบปิดการแปลผล (`none`)
+2. ใส่ใน `.env`: `AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=<ชื่อโมเดล>` (ไม่มีค่าเริ่มต้น; ต้องเป็นรุ่นที่ใช้ได้กับ API v1 เช่น `gemini-3.8-flash` · ชื่อ `-latest` และรุ่น preview จะได้ 404 · แถบวัดจริงใช้เวลา 1–3 นาที ค่าเริ่มต้น `AI_TIMEOUT_MS` จึงเป็น 180000) แล้วรีสตาร์ท api · ถ้าไม่ตั้ง `AI_PROVIDER` ระบบปิดการแปลผล (`none`)
 3. ลองทีละรูปโดยไม่แตะฐานข้อมูล: `cd backend && AI_PROVIDER=gemini GEMINI_API_KEY=... GEMINI_MODEL=... npm run ai:try -- ./strip.jpg` (รันใน `backend/` เพื่อให้ `.env` ให้ `JWT_SECRET`) · รูปที่ไม่ใช่แถบทดสอบควรได้ `is_test_strip: false`
 4. **ข้อควรระวัง:** Gemini API แบบฟรี Google อาจนำข้อมูลที่ส่งไป (รูป) ไปใช้ต่อได้ ใช้แบบเสียเงินถ้าไม่ต้องการ · มีเฉพาะไบต์ของรูปที่ถูกส่งออก ไม่ส่งข้อมูลผู้ใช้หรือจุด
 5. ผลแปลผลเป็นข้อมูลอ้างอิง ยังไม่ถูกบันทึกเป็นค่าตัวชี้วัดหรือแสดงบนแผนที่
