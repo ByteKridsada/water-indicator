@@ -136,6 +136,34 @@ images.get('/:id/file', async (req, res, next) => {
   }
 });
 
+// Admin-only view of every AI attempt for a photo, including what the provider actually sent back.
+// raw_response can hold provider error text, so it is never part of the normal image list.
+images.get('/:id/ai-responses', requireAdmin, async (req, res, next) => {
+  try {
+    const image = await one(`SELECT id FROM images WHERE id = $1`, [req.params.id]);
+    if (!image) throw notFound('ไม่พบรูปนี้');
+    const rows = await many(
+      `SELECT id, status, ai_provider, confidence::float8 AS confidence, raw_response, created_at
+         FROM ai_image_results
+        WHERE image_id = $1
+     ORDER BY created_at DESC, id DESC`,
+      [image.id]
+    );
+    res.json({
+      data: rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        provider: r.ai_provider,
+        confidence: r.confidence,
+        created_at: r.created_at,
+        response: r.raw_response
+      }))
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Admin removes the original photo; the row and its AI results stay.
 images.delete('/:id', requireAdmin, async (req, res, next) => {
   try {

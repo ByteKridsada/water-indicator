@@ -85,3 +85,9 @@ export async function uploadInterpretationImage(locationId, file) {
   });
   return data.data;
 }
+
+// Admin only: every AI attempt for a photo, including the provider's raw answer.
+export async function listAiResponses(imageId) {
+  const { data } = await apiClient.get(`/images/${imageId}/ai-responses`);
+  return data.data;
+}

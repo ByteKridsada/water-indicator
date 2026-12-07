@@ -957,3 +957,30 @@ test('admin uploads a photo for interpretation without LINE', async (t) => {
   const item = (await call(url, { token: member })).data.data.find((i) => i.id === id);
   assert.equal(item.ai_result.status, 'success');
 });
+
+test('admin can read every AI response of a photo; members cannot', async (t) => {
+  t.after(() => setInterpreter(null));
+  const s = await setupLinked('ai-responses');
+  const member = await loginMember(s);
+  const { row } = await postImageEvent(s.lineUserId);
+  setInterpreter({ provider: 'fake', model: 'm', interpret: async () => { throw new Error('upstream 503 SECRET'); } });
+  await interpretation.processImage(row.id);
+  await one(`UPDATE images SET status = 'received' WHERE id = $1 RETURNING id`, [row.id]);
+  const text = JSON.stringify({ is_test_strip: true, brand_guess: null, readings: [{ parameter: 'pH', value: 7, value_text: '7', unit: null, confidence: 0.9 }], notes: '' });
+  setInterpreter({ provider: 'fake', model: 'm', interpret: async () => ({ text }) });
+  await interpretation.processImage(row.id);
+
+  const get = (id, token) => call(`/api/v1/images/${id}/ai-responses`, { token });
+  assert.equal((await get(row.id)).status, 401);
+  assert.equal((await get(row.id, member)).status, 403);
+  assert.equal((await get(crypto.randomUUID(), s.admin)).status, 404);
+  const res = await get(row.id, s.admin);
+  assert.equal(res.status, 200);
+  // newest first; spread the two rows apart so a same-millisecond tie cannot decide the order
+  assert.equal(new Set(res.data.data.map((a) => a.status)).size, 2);
+  const ok = res.data.data.find((a) => a.status === 'success');
+  const bad = res.data.data.find((a) => a.status === 'failed');
+  assert.equal(ok.response.text, text); // the provider's answer as received
+  assert.equal(bad.response.detail, 'upstream 503 SECRET');
+  assert.equal(ok.provider, 'fake:m');
+});

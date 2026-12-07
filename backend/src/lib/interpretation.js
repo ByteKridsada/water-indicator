@@ -82,12 +82,13 @@ export async function processImage(imageId) {
     if (!parsed.ok) return await fail(imageId, interpreter, { error: 'invalid_output', text });
     const { output } = parsed;
     if (output.is_test_strip === false) {
-      return await fail(imageId, interpreter, { error: 'not_a_strip', output });
+      return await fail(imageId, interpreter, { error: 'not_a_strip', output, text });
     }
 
     const confidence = Math.round(Math.min(...output.readings.map((r) => r.confidence)) * 1000) / 1000;
     const status = confidence < config.ai.minConfidence ? 'low_confidence' : 'success';
-    await saveResult(imageId, interpreter, status, { model: interpreter.model, output }, confidence);
+    // text is the provider's answer as received, kept so admins can inspect it later
+    await saveResult(imageId, interpreter, status, { model: interpreter.model, output, text }, confidence);
     // The 24 hour retention clock for the file starts now, not when LINE delivered the photo
     await query(
       `UPDATE images SET status = 'processed', expires_at = now() + interval '24 hours' WHERE id = $1`,

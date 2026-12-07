@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatDateTime, timeAgo } from '../lib/format.js';
+import { AiResponseDialog } from './AiResponseDialog.jsx';
 
 const FAILURE_REASONS = {
   not_a_strip: 'ไม่พบแถบวัดในรูป',
@@ -10,9 +11,10 @@ const FAILURE_REASONS = {
 
 // The photo and what AI read from it, side by side so the values can be checked by eye.
 // The parent renders this only while a tile is open and unmounts it on onClose.
-export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, canDelete, deleting, deleteError, onDelete, onClose }) {
+export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, canDelete, canViewResponse, deleting, deleteError, onDelete, onClose }) {
   const dialogRef = useRef(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [showResponse, setShowResponse] = useState(false);
 
   // Open as a modal on mount ≈ presenting a .sheet in SwiftUI (same pattern as UserEditDialog).
   // No cleanup close(): it would fire "close" and unmount the dialog again under StrictMode.
@@ -139,6 +141,12 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
               </>
             )}
 
+            {canViewResponse && (
+              <button type="button" className="btn btn--outline btn--small" onClick={() => setShowResponse(true)}>
+                ดู response จาก AI
+              </button>
+            )}
+
             {deleteError && (
               <p className="form-error" role="alert">
                 {deleteError}
@@ -172,6 +180,7 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
           </div>
         </div>
       </div>
+      {showResponse && <AiResponseDialog imageId={image.id} onClose={() => setShowResponse(false)} />}
     </dialog>
   );
 }

@@ -146,6 +146,7 @@ function Photo({ image, aiEnabled, onRetried, onDeleted }) {
           retrying={retrying}
           retryError={retryError}
           onRetry={handleRetry}
+          canViewResponse={user?.role === 'admin'}
           canDelete={user?.role === 'admin' && status !== 'deleted' && status !== 'processing'}
           deleting={deleting}
           deleteError={deleteError}
