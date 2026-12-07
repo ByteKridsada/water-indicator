@@ -11,7 +11,8 @@ import { listTeams } from '../api/teams.js';
 import { fetchReadings } from '../api/readings.js';
 import { useLocationImages } from '../hooks/useLocationImages.js';
 import { Sparkline } from '../components/Sparkline.jsx';
-import { IconClose, IconImage } from '../components/icons.jsx';
+import { TrendDialog } from '../components/TrendDialog.jsx';
+import { IconClose, IconExpand, IconImage } from '../components/icons.jsx';
 import { formatDateTime } from '../lib/format.js';
 
 const DEFAULT_CENTER = [18.7904, 98.9847];
@@ -111,10 +112,12 @@ function sinceDays(days) {
 
 function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, onClose }) {
   const [groups, setGroups] = useState(null);
+  const [expanded, setExpanded] = useState(null); // indicator type id shown in the large chart
 
   useEffect(() => {
     let cancelled = false;
     setGroups(null);
+    setExpanded(null);
     fetchReadings(location.id, { from: sinceDays(rangeDays) })
       .then((data) => !cancelled && setGroups(data))
       .catch(() => !cancelled && setGroups([]));
@@ -169,7 +172,18 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
             const latest = g.series[g.series.length - 1];
             return (
               <div className="tile" key={g.indicator_type.id}>
-                <div className="tile__label">{g.indicator_type.name}</div>
+                <div className="tile__top">
+                  <div className="tile__label">{g.indicator_type.name}</div>
+                  <button
+                    type="button"
+                    className="tile__expand"
+                    onClick={() => setExpanded(g.indicator_type.id)}
+                    aria-label={`ขยายกราฟ ${g.indicator_type.name}`}
+                    title="ขยายกราฟ"
+                  >
+                    <IconExpand size={15} />
+                  </button>
+                </div>
                 <div className="tile__value num">
                   {latest.value}
                   {g.indicator_type.unit && <span className="tile__unit">{g.indicator_type.unit}</span>}
@@ -180,6 +194,13 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
             );
           })}
         </div>
+      )}
+
+      {groups?.map(
+        (g) =>
+          g.indicator_type.id === expanded && (
+            <TrendDialog key={g.indicator_type.id} group={g} rangeDays={rangeDays} onClose={() => setExpanded(null)} />
+          )
       )}
 
       <div className="detail-actions">

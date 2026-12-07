@@ -2222,3 +2222,139 @@ fieldset {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* --- expandable indicator chart --- */
+.tile__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.tile__expand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -4px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tile__expand:hover {
+  background: var(--indigo-tint);
+  color: var(--indigo-dark);
+}
+
+.tile__expand:focus-visible,
+.trend svg:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+/* the sheet body aligns children to the start, so the chart must ask for the full width itself */
+.trend {
+  width: 100%;
+  min-width: 0;
+}
+
+.trend__unit {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.trend__readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 16px;
+  row-gap: 2px;
+  min-height: 48px;
+}
+
+.trend__value {
+  font-family: var(--font-display);
+  font-size: 34px;
+  line-height: 1.1;
+}
+
+.trend__value small {
+  font-family: var(--font-body);
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.trend__when,
+.trend__delta {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.trend__plot {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.trend svg {
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.trend__grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.trend__tick {
+  fill: var(--muted);
+  font-size: 12px;
+  font-family: var(--font-body);
+}
+
+.trend__cursor {
+  stroke: var(--field-border);
+  stroke-width: 1;
+}
+
+.trend-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.trend-stats > div {
+  background: var(--surface-soft);
+  border-radius: 16px;
+  padding: 10px 14px;
+}
+
+.trend-stats dt {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.trend-stats dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .trend-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* an odd last chip takes the whole row instead of leaving a gap */
+  .trend-stats > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

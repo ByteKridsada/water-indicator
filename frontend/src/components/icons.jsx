@@ -119,3 +119,9 @@ export const IconCheck = (p) => (
     <path d="M4 12.5 9.5 18 20 6.5" />
   </Icon>
 );
+
+export const IconExpand = (p) => (
+  <Icon strokeWidth={2.2} {...p}>
+    <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />
+  </Icon>
+);
