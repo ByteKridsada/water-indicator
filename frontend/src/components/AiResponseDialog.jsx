@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { listAiResponses } from '../api/locations.js';
 import { formatDateTime } from '../lib/format.js';
+import { IconClose } from './icons.jsx';
 
 const STATUS_TEXT = { success: 'แปลผลแล้ว', low_confidence: 'ความมั่นใจต่ำ', failed: 'ไม่สำเร็จ' };
 
@@ -51,20 +52,21 @@ export function AiResponseDialog({ imageId, onClose }) {
       }}
       onClick={handleBackdropClick}
     >
-      <div className="dialog__body ai-result">
-        <header className="ai-result__header">
+      <div className="ai-sheet">
+        <header className="ai-sheet__head">
           <div>
             <h2 className="dialog__title" id="ai-response-title">
               Response จาก AI
             </h2>
-            <p className="ai-result__meta">
+            <p className="ai-sheet__meta">
               <span>เห็นเฉพาะผู้ดูแลระบบ ข้อมูลนี้ไม่ถูกส่งให้สมาชิก</span>
             </p>
           </div>
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => dialogRef.current?.close()}>
-            ปิด
+          <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="ปิด">
+            <IconClose size={18} />
           </button>
         </header>
+        <div className="ai-sheet__body ai-sheet__body--flow">
 
         {error && (
           <p className="form-error" role="alert">
@@ -97,6 +99,7 @@ export function AiResponseDialog({ imageId, onClose }) {
             </details>
           );
         })}
+        </div>
       </div>
     </dialog>
   );

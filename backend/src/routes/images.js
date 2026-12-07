@@ -50,6 +50,7 @@ locationImages.get('/', async (req, res, next) => {
     // line_user_id is deliberately not selected: it never leaves the server
     const rows = await many(
       `SELECT i.id, i.received_at, i.expires_at, i.status, i.user_id, u.first_name, u.last_name,
+            (i.line_user_id IS NOT NULL) AS from_line,
             r.status AS ai_status, r.confidence::float8 AS ai_confidence,
             r.raw_response AS ai_raw, r.created_at AS ai_created_at
          FROM images i
@@ -73,6 +74,8 @@ locationImages.get('/', async (req, res, next) => {
         received_at: r.received_at,
         expires_at: r.expires_at,
         status: r.status,
+        // channel only: the LINE user id itself never leaves the server
+        source: r.from_line ? 'line' : 'web',
         // a deleted photo keeps its row and AI results but has no file to fetch
         file_url: r.status === 'deleted' ? null : `/api/v1/images/${r.id}/file`,
         uploaded_by: r.user_id ? { first_name: r.first_name, last_name: r.last_name } : null,

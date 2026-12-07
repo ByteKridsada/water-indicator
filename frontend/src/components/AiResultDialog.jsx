@@ -1,17 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatDateTime, timeAgo } from '../lib/format.js';
+import { SOURCE_TEXT, failureText } from '../lib/aiLabels.js';
 import { AiResponseDialog } from './AiResponseDialog.jsx';
-
-const FAILURE_REASONS = {
-  not_a_strip: 'ไม่พบแถบวัดในรูป',
-  file_missing: 'ไม่พบไฟล์รูป',
-  invalid_output: 'AI ตอบกลับในรูปแบบที่อ่านไม่ได้',
-  provider_error: 'AI ตอบไม่สำเร็จหรือใช้เวลานานเกินไป ลองแปลผลใหม่อีกครั้ง',
-};
+import { IconClose } from './icons.jsx';
 
 // The photo and what AI read from it, side by side so the values can be checked by eye.
-// The parent renders this only while a tile is open and unmounts it on onClose.
-export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, canDelete, canViewResponse, deleting, deleteError, onDelete, onClose }) {
+// The parent renders this only while a row is open and unmounts it on onClose.
+// Layout: sticky header (close) / scrolling body (photo | verdict + readings) / sticky action bar.
+export function AiResultDialog({
+  image,
+  src,
+  status,
+  aiEnabled,
+  pill,
+  uploader,
+  retrying,
+  retryError,
+  onRetry,
+  canDelete,
+  canViewResponse,
+  deleting,
+  deleteError,
+  onDelete,
+  onClose,
+}) {
   const dialogRef = useRef(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [showResponse, setShowResponse] = useState(false);
@@ -34,6 +46,8 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
   const readings = hasReadings ? aiResult.readings : [];
   const pendingStatus = status === 'received' || status === 'processing';
   const waiting = aiEnabled && pendingStatus;
+  const canRetry = status === 'failed';
+  const hasActions = canRetry || canViewResponse || canDelete;
   const titleId = `ai-result-title-${image.id}`;
 
   return (
@@ -44,85 +58,78 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
       onClose={onClose}
       onClick={handleBackdropClick}
     >
-      <div className="dialog__body ai-result">
-        <header className="ai-result__header">
+      <div className="ai-sheet">
+        <header className="ai-sheet__head">
           <div>
             <h2 className="dialog__title" id={titleId}>
               ผลแปลจาก AI
             </h2>
-            <p className="ai-result__meta">
+            <p className="ai-sheet__meta">
               <time dateTime={image.received_at}>
                 {formatDateTime(image.received_at)} ({timeAgo(image.received_at)})
               </time>
-              {uploader && <span>ส่งโดย {uploader}</span>}
+              <span>
+                {uploader || 'ไม่ระบุผู้ส่ง'} · {SOURCE_TEXT[image.source] ?? ''}
+              </span>
             </p>
           </div>
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => dialogRef.current?.close()}>
-            ปิด
+          <button type="button" className="icon-btn" onClick={() => dialogRef.current?.close()} aria-label="ปิด">
+            <IconClose size={18} />
           </button>
         </header>
 
-        <div className="ai-result__columns">
-          <div className="ai-result__photo">
+        <div className="ai-sheet__body">
+          <figure className="ai-sheet__photo">
             {src ? (
               <img src={src} alt={`รูปสำหรับแปลผล เมื่อ ${formatDateTime(image.received_at)}`} />
             ) : (
-              <span className="photo-tile__placeholder">
-                {status === 'deleted' ? 'รูปต้นฉบับถูกลบแล้ว' : 'ยังไม่มีรูปให้แสดง'}
-              </span>
+              <figcaption>{status === 'deleted' ? 'รูปต้นฉบับถูกลบแล้ว' : 'ยังไม่มีรูปให้แสดง'}</figcaption>
             )}
-          </div>
+          </figure>
 
-          <div className="ai-result__detail">
-            {pill && (
-              <span className={`pill ${pill.className}`}>
-                {waiting && <span className="spinner" aria-hidden="true" />}
-                {pill.text}
-              </span>
-            )}
+          <div className="ai-sheet__detail">
+            {/* verdict: one block that answers "what happened to this photo" */}
+            <section className={`ai-verdict${readings.length > 0 ? ' ai-verdict--ok' : ''}`}>
+              {readings.length > 0 ? (
+                <>
+                  <p className="ai-verdict__count" aria-hidden="true">
+                    {readings.length}
+                  </p>
+                  <div>
+                    <h3>อ่านได้ {readings.length} ค่า</h3>
+                    {pill && <span className={`pill ${pill.className}`}>{pill.text}</span>}
+                    {aiResult.brand_guess && <p className="hint">ยี่ห้อที่ AI คาด: {aiResult.brand_guess}</p>}
+                  </div>
+                </>
+              ) : (
+                <div>
+                  {pill && (
+                    <span className={`pill ${pill.className}`}>
+                      {waiting && <span className="spinner" aria-hidden="true" />}
+                      {pill.text}
+                    </span>
+                  )}
+                  {status === 'failed' && <h3>{failureText(aiResult?.reason)}</h3>}
+                  {waiting && (
+                    <div className="ai-progress" role="status">
+                      <h3>AI กำลังอ่านค่าจากรูป</h3>
+                      <span className="ai-progress__bar" aria-hidden="true" />
+                      <p className="hint">อาจใช้เวลาราว 1–2 นาที ผลจะแสดงที่นี่ทันทีเมื่อเสร็จ ไม่ต้องรีเฟรชหน้า</p>
+                    </div>
+                  )}
+                  {!aiEnabled && pendingStatus && <p className="hint">ยังไม่ได้เปิดใช้การแปลผลด้วย AI รูปนี้จะยังไม่มีผลแปล</p>}
+                  {status === 'deleted' && <p className="hint">ไม่มีผลแปลที่เก็บไว้สำหรับรูปนี้</p>}
+                </div>
+              )}
+            </section>
 
-            {status === 'failed' && (
-              <>
-                <p>{FAILURE_REASONS[aiResult?.reason] ?? 'เกิดข้อผิดพลาดระหว่างแปลผล'}</p>
-                <button type="button" className="btn btn--outline" onClick={onRetry} disabled={retrying}>
-                  {retrying ? 'กำลังส่งคำสั่ง...' : 'แปลผลใหม่'}
-                </button>
-              </>
-            )}
-
-            {waiting && (
-              <div className="ai-progress" role="status">
-                <p>AI กำลังอ่านค่าจากรูป อาจใช้เวลาราว 1–2 นาที</p>
-                <span className="ai-progress__bar" aria-hidden="true" />
-                <p className="hint">ผลจะแสดงที่นี่ทันทีเมื่อเสร็จ ไม่ต้องรีเฟรชหน้า</p>
-              </div>
-            )}
-
+            {status === 'deleted' && readings.length > 0 && <p className="hint">รูปต้นฉบับถูกลบแล้ว ผลแปลยังเก็บไว้</p>}
             {status === 'processed' && image.expires_at && (
-              <p className="hint">
-                รูปต้นฉบับจะถูกลบอัตโนมัติเมื่อ {formatDateTime(image.expires_at)} ผลแปลยังเก็บไว้
-              </p>
-            )}
-
-            {status === 'deleted' && <p className="hint">รูปต้นฉบับถูกลบแล้ว ผลแปลยังเก็บไว้</p>}
-
-            {!aiEnabled && pendingStatus && <p className="hint">ยังไม่ได้เปิดใช้การแปลผลด้วย AI รูปนี้จะยังไม่มีผลแปล</p>}
-
-            {status === 'deleted' && readings.length === 0 && (
-              <p className="hint">ไม่มีผลแปลที่เก็บไว้สำหรับรูปนี้</p>
-            )}
-
-            {retryError && (
-              <p className="form-error" role="alert">
-                {retryError}
-              </p>
+              <p className="hint">รูปต้นฉบับจะถูกลบอัตโนมัติเมื่อ {formatDateTime(image.expires_at)} ผลแปลยังเก็บไว้</p>
             )}
 
             {readings.length > 0 && (
               <>
-                {aiResult.brand_guess && <p className="hint">ยี่ห้อที่ AI คาด: {aiResult.brand_guess}</p>}
-                <h3 className="dialog__section-title">ค่าที่อ่านได้ {readings.length} รายการ</h3>
-                <p className="hint">ค่าจาก AI เป็นค่าประมาณ ยังไม่ถูกบันทึกเป็นค่าตัวชี้วัด</p>
                 <ul className="ai-readings">
                   {readings.map((r, i) => {
                     const percent = Math.round(r.confidence * 100);
@@ -138,34 +145,24 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
                     );
                   })}
                 </ul>
+                <p className="hint">ค่าจาก AI เป็นค่าประมาณ ยังไม่ถูกบันทึกเป็นค่าตัวชี้วัด</p>
               </>
             )}
 
-            {canViewResponse && (
-              <button type="button" className="btn btn--outline btn--small" onClick={() => setShowResponse(true)}>
-                ดู response จาก AI
-              </button>
-            )}
-
-            {deleteError && (
+            {(retryError || deleteError) && (
               <p className="form-error" role="alert">
-                {deleteError}
+                {retryError || deleteError}
               </p>
             )}
+          </div>
+        </div>
 
-            {canDelete && !confirmingDelete && (
-              <button type="button" className="btn btn--danger btn--small" onClick={() => setConfirmingDelete(true)}>
-                ลบรูปต้นฉบับ
-              </button>
-            )}
-
-            {canDelete && confirmingDelete && (
-              <div className="ai-delete-confirm" role="group" aria-label="ยืนยันการลบรูป">
+        {hasActions && (
+          <footer className={`ai-sheet__foot${confirmingDelete ? ' ai-sheet__foot--danger' : ''}`}>
+            {confirmingDelete ? (
+              <>
                 <p>ลบรูปนี้ถาวร ผลแปลยังเก็บไว้ แต่กู้รูปคืนหรือแปลผลใหม่ไม่ได้</p>
-                <div className="ai-delete-confirm__actions">
-                  <button type="button" className="btn btn--danger btn--small" onClick={onDelete} disabled={deleting}>
-                    {deleting ? 'กำลังลบ...' : 'ยืนยันลบรูป'}
-                  </button>
+                <div className="ai-sheet__actions">
                   <button
                     type="button"
                     className="btn btn--outline btn--small"
@@ -174,11 +171,36 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
                   >
                     ยกเลิก
                   </button>
+                  <button type="button" className="btn btn--danger-solid btn--small" onClick={onDelete} disabled={deleting}>
+                    {deleting ? 'กำลังลบ...' : 'ยืนยันลบรูป'}
+                  </button>
                 </div>
-              </div>
+              </>
+            ) : (
+              <>
+                {canDelete ? (
+                  <button type="button" className="btn-text btn-text--danger" onClick={() => setConfirmingDelete(true)}>
+                    ลบรูปต้นฉบับ
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="ai-sheet__actions">
+                  {canViewResponse && (
+                    <button type="button" className="btn btn--outline btn--small" onClick={() => setShowResponse(true)}>
+                      ดู response จาก AI
+                    </button>
+                  )}
+                  {canRetry && (
+                    <button type="button" className="btn btn--accent btn--small" onClick={onRetry} disabled={retrying}>
+                      {retrying ? 'กำลังส่งคำสั่ง...' : 'แปลผลใหม่'}
+                    </button>
+                  )}
+                </div>
+              </>
             )}
-          </div>
-        </div>
+          </footer>
+        )}
       </div>
       {showResponse && <AiResponseDialog imageId={image.id} onClose={() => setShowResponse(false)} />}
     </dialog>

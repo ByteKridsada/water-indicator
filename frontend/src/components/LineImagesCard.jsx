@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   deleteLineImage,
   fetchLocationPhotoUrl,
@@ -8,11 +8,18 @@ import {
 } from '../api/locations.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDateTime, timeAgo } from '../lib/format.js';
+import { SOURCE_TEXT, failureShort } from '../lib/aiLabels.js';
 import { AiResultDialog } from './AiResultDialog.jsx';
-import { IconUpload } from './icons.jsx';
+import { IconChevronLeft, IconChevronRight, IconUpload } from './icons.jsx';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// rows per page: the table stays short however many photos pile up
+const PAGE_SIZE = 8;
+// how often the page refreshes while AI is still working
+const POLL_MS = 4000;
+
+const isPending = (status) => status === 'received' || status === 'processing';
 
 // Pick the pill from images.status first: after a retry the image is "received" while its
 // latest ai_result is still the old failed one. ai_result only decides once it is processed.
@@ -32,13 +39,9 @@ function statusPill(status, aiResult, aiEnabled) {
   return null;
 }
 
-const isPending = (status) => status === 'received' || status === 'processing';
-// how often the list refreshes while AI is still working
-const POLL_MS = 4000;
-
-// One thumbnail. It loads its own blob and revokes the object URL on unmount, like a
-// SwiftUI view owning an image loader that is released when the view goes away.
-function Photo({ image, aiEnabled, onRetried, onDeleted }) {
+// One table row. The thumbnail loads its own blob and revokes the object URL on unmount,
+// like a SwiftUI view owning an image loader that is released when the view goes away.
+function PhotoRow({ image, aiEnabled, onRetried, onDeleted }) {
   const { user } = useAuth();
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -106,108 +109,126 @@ function Photo({ image, aiEnabled, onRetried, onDeleted }) {
   const pill = statusPill(status, image.ai_result, aiEnabled);
   const hasResult = image.ai_result && image.ai_result.status !== 'failed';
   const readingCount = hasResult && (status === 'processed' || status === 'deleted') ? image.ai_result.readings.length : 0;
-  // the tile only summarizes; readings, failure reason and retry live in the dialog
-  const action = readingCount > 0 ? `ดูผลแปล ${readingCount} ค่า` : status === 'failed' ? 'ดูรายละเอียด' : 'ดูรูป';
+
+  // what the "result" column says without opening the dialog
+  let summary = '—';
+  if (readingCount > 0) summary = `${readingCount} ค่า`;
+  else if (status === 'failed') summary = failureShort(image.ai_result?.reason);
+  const actionText = readingCount > 0 ? 'ดูผล' : status === 'failed' ? 'รายละเอียด' : 'ดูรูป';
 
   return (
-    <li className="photo-tile">
-      <button type="button" className="photo-tile__open" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <span className="photo-tile__frame">
+    <tr className="photo-row">
+      <td className="photo-row__thumb">
+        <button type="button" className="photo-thumb" onClick={() => setOpen(true)} aria-label="เปิดดูผลแปลของรูปนี้">
           {src ? (
-            <img src={src} alt={`รูปสำหรับแปลผล เมื่อ ${formatDateTime(image.received_at)}`} />
+            <img src={src} alt="" />
           ) : (
-            <span className="photo-tile__placeholder">
-              {status === 'deleted' ? 'รูปถูกลบแล้ว' : failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}
-            </span>
+            <span>{status === 'deleted' ? 'ลบแล้ว' : failed ? 'โหลดไม่ได้' : '…'}</span>
           )}
-        </span>
-        <span className="photo-tile__meta">
-          <time dateTime={image.received_at} title={formatDateTime(image.received_at)}>
-            {timeAgo(image.received_at)}
-          </time>
-          {uploader && <span>{uploader}</span>}
-        </span>
-        {pill && (
+        </button>
+      </td>
+      <td data-label="ได้รับเมื่อ">
+        <time dateTime={image.received_at} title={formatDateTime(image.received_at)}>
+          <strong>{timeAgo(image.received_at)}</strong>
+          <small>{formatDateTime(image.received_at)}</small>
+        </time>
+      </td>
+      <td data-label="ผู้ส่ง">
+        <strong>{uploader || 'ไม่ระบุ'}</strong>
+        <small>{SOURCE_TEXT[image.source] ?? ''}</small>
+      </td>
+      <td data-label="สถานะ">
+        {pill ? (
           <span className={`pill ${pill.className}`}>
             {pending && <span className="spinner" aria-hidden="true" />}
             {pill.text}
           </span>
+        ) : (
+          <span className="photo-row__none">—</span>
         )}
-        <span className="photo-tile__action">{action}</span>
-      </button>
-      {open && (
-        <AiResultDialog
-          image={image}
-          src={src}
-          status={status}
-          aiEnabled={aiEnabled}
-          pill={pill}
-          uploader={uploader}
-          retrying={retrying}
-          retryError={retryError}
-          onRetry={handleRetry}
-          canViewResponse={user?.role === 'admin'}
-          canDelete={user?.role === 'admin' && status !== 'deleted' && status !== 'processing'}
-          deleting={deleting}
-          deleteError={deleteError}
-          onDelete={handleDelete}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </li>
+      </td>
+      <td data-label="ผลแปล" className={`photo-row__summary${readingCount > 0 ? ' photo-row__summary--ok' : ''}`}>
+        {summary}
+      </td>
+      <td className="photo-row__action">
+        <button type="button" className="btn btn--outline btn--small" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          {actionText}
+        </button>
+        {open && (
+          <AiResultDialog
+            image={image}
+            src={src}
+            status={status}
+            aiEnabled={aiEnabled}
+            pill={pill}
+            uploader={uploader}
+            retrying={retrying}
+            retryError={retryError}
+            onRetry={handleRetry}
+            canViewResponse={user?.role === 'admin'}
+            canDelete={user?.role === 'admin' && status !== 'deleted' && status !== 'processing'}
+            deleting={deleting}
+            deleteError={deleteError}
+            onDelete={handleDelete}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </td>
+    </tr>
   );
 }
 
-// Photos sent through LINE for one location. The parent mounts it only for editors;
-// the server enforces that too (403 otherwise).
+// Photos for one location (LINE or admin upload), one page at a time. The parent mounts it only
+// for editors; the server enforces that too (403 otherwise).
 export function LineImagesCard({ locationId }) {
   const [images, setImages] = useState([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [aiEnabled, setAiEnabled] = useState(true);
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+
+  const applyList = useCallback((body) => {
+    setImages(body.data ?? []);
+    setTotal(body.meta?.total ?? 0);
+    setAiEnabled(body.meta?.ai_enabled ?? true);
+    setError('');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    // initial state is already loading; the parent keeps one card per location
-    listLocationImages(locationId)
-      .then((body) => {
-        if (cancelled) return;
-        setImages(body.data ?? []);
-        setTotal(body.meta?.total ?? 0);
-        setAiEnabled(body.meta?.ai_enabled ?? true);
-      })
+    listLocationImages(locationId, { page, limit: PAGE_SIZE })
+      .then((body) => !cancelled && applyList(body))
       .catch((err) => !cancelled && setError(err.message || 'โหลดรูปไม่สำเร็จ'))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [locationId]);
+  }, [locationId, page, applyList]);
 
-  // Poll while any photo waits for AI, stop once all settled: ≈ a Timer that invalidates itself.
+  // Poll while any photo on this page waits for AI, stop once all settled: ≈ a Timer that invalidates itself.
   // A failed poll is ignored; the next tick tries again.
   const hasPending = aiEnabled && images.some((image) => isPending(image.status));
   useEffect(() => {
     if (!hasPending) return undefined;
     let cancelled = false;
     const timer = setInterval(() => {
-      listLocationImages(locationId)
-        .then((body) => !cancelled && setImages(body.data ?? []))
+      listLocationImages(locationId, { page, limit: PAGE_SIZE })
+        .then((body) => !cancelled && applyList(body))
         .catch(() => {});
     }, POLL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [hasPending, locationId]);
+  }, [hasPending, locationId, page, applyList]);
 
-  // the retry route already flipped the row to "received"; mirror it so polling starts at once
-  // Admin picks a photo: upload it, then reload the list so the new tile appears and polling starts
+  // Admin picks a photo: upload it, then jump to page 1 where the new row appears and polling starts
   async function handleFile(e) {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow picking the same file again
@@ -224,11 +245,9 @@ export function LineImagesCard({ locationId }) {
     setUploadError('');
     try {
       await uploadInterpretationImage(locationId, file);
-      const body = await listLocationImages(locationId);
-      setImages(body.data ?? []);
-      setTotal(body.meta?.total ?? 0);
-      setAiEnabled(body.meta?.ai_enabled ?? true);
-      setError('');
+      const body = await listLocationImages(locationId, { page: 1, limit: PAGE_SIZE });
+      setPage(1);
+      applyList(body);
     } catch (err) {
       setUploadError(err.message || 'อัปโหลดรูปไม่สำเร็จ');
     } finally {
@@ -240,49 +259,58 @@ export function LineImagesCard({ locationId }) {
     setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'deleted', file_url: null } : image)));
   }
 
+  // the retry route already flipped the row to "received"; mirror it so polling starts at once
   function markRetried(id) {
     setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'received' } : image)));
   }
 
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const first = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const last = Math.min(total, page * PAGE_SIZE);
+
   return (
-    <section className="card" aria-labelledby="line-images-title">
-      <div>
-        <h2 className="card-title" id="line-images-title">
-          รูปสำหรับแปลผล
-        </h2>
-        <p className="hint" style={{ marginTop: 4 }}>
-          รูปที่สมาชิกส่งเข้ามาทาง LINE หรือที่ผู้ดูแลระบบอัปโหลดสำหรับจุดนี้ {aiEnabled ? 'ระบบส่งรูปให้ AI อ่านค่าอัตโนมัติ' : 'ขณะนี้ยังไม่ได้เปิดใช้การแปลผลด้วย AI'} รูปที่แปลผลสำเร็จจะถูกลบอัตโนมัติหลัง 24 ชม. แต่ผลแปลยังเก็บไว้
-        </p>
-      </div>
-      {isAdmin && (
-        <div className="line-images__upload">
-          <input
-            ref={inputRef}
-            type="file"
-            accept={IMAGE_TYPES.join(',')}
-            onChange={handleFile}
-            hidden
-            aria-label="เลือกรูปเพื่อแปลผลด้วย AI"
-          />
-          <button
-            type="button"
-            className="btn btn--outline btn--small"
-            onClick={() => inputRef.current?.click()}
-            disabled={uploading || !aiEnabled}
-          >
-            <IconUpload size={16} />
-            {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดรูปเพื่อแปลผล'}
-          </button>
-          <p className="hint">
-            {aiEnabled ? 'JPG, PNG หรือ WebP ขนาดไม่เกิน 5 MB ไม่ต้องส่งผ่าน LINE' : 'ยังไม่ได้เปิดใช้การแปลผลด้วย AI'}
+    <section className="card photo-section" aria-labelledby="line-images-title">
+      <div className="photo-section__head">
+        <div>
+          <h2 className="card-title" id="line-images-title">
+            รูปสำหรับแปลผล
+            {total > 0 && <span className="photo-section__count">{total} รูป</span>}
+          </h2>
+          <p className="hint" style={{ marginTop: 4 }}>
+            รูปจาก LINE หรือที่ผู้ดูแลระบบอัปโหลด{' '}
+            {aiEnabled ? 'ระบบส่งให้ AI อ่านค่าอัตโนมัติ' : '(ยังไม่ได้เปิดใช้การแปลผลด้วย AI)'} รูปที่แปลผลสำเร็จจะถูกลบอัตโนมัติหลัง 24
+            ชม. แต่ผลแปลยังเก็บไว้
           </p>
-          {uploadError && (
-            <p className="form-error" role="alert">
-              {uploadError}
-            </p>
-          )}
         </div>
+        {isAdmin && (
+          <div className="photo-section__upload">
+            <input
+              ref={inputRef}
+              type="file"
+              accept={IMAGE_TYPES.join(',')}
+              onChange={handleFile}
+              hidden
+              aria-label="เลือกรูปเพื่อแปลผลด้วย AI"
+            />
+            <button
+              type="button"
+              className="btn btn--accent btn--small"
+              onClick={() => inputRef.current?.click()}
+              disabled={uploading || !aiEnabled}
+            >
+              <IconUpload size={16} />
+              {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดรูป'}
+            </button>
+            <span className="hint">JPG, PNG, WebP ไม่เกิน 5 MB</span>
+          </div>
+        )}
+      </div>
+      {uploadError && (
+        <p className="form-error" role="alert">
+          {uploadError}
+        </p>
       )}
+
       {loading ? (
         <p className="hint">กำลังโหลด...</p>
       ) : error ? (
@@ -290,15 +318,68 @@ export function LineImagesCard({ locationId }) {
           {error}
         </p>
       ) : images.length === 0 ? (
-        <p className="hint">ยังไม่มีรูปสำหรับแปลผล</p>
+        <p className="photo-section__empty">
+          ยังไม่มีรูปสำหรับแปลผล{isAdmin && aiEnabled ? ' กด "อัปโหลดรูป" หรือส่งรูปผ่าน LINE ได้เลย' : ' ส่งรูปผ่าน LINE ได้เลย'}
+        </p>
       ) : (
         <>
-          <ul className="photo-grid">
-            {images.map((image) => (
-              <Photo key={image.id} image={image} aiEnabled={aiEnabled} onRetried={markRetried} onDeleted={markDeleted} />
-            ))}
-          </ul>
-          {total > images.length && <p className="hint">แสดง {images.length} จาก {total} รูป</p>}
+          <div className="table-scroll">
+            <table className="photo-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="photo-table__thumb">
+                    <span className="visually-hidden">รูป</span>
+                  </th>
+                  <th scope="col">ได้รับเมื่อ</th>
+                  <th scope="col">ผู้ส่ง</th>
+                  <th scope="col">สถานะ</th>
+                  <th scope="col">ผลแปล</th>
+                  <th scope="col" className="photo-table__action">
+                    <span className="visually-hidden">เปิดดู</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {images.map((image) => (
+                  <PhotoRow
+                    key={image.id}
+                    image={image}
+                    aiEnabled={aiEnabled}
+                    onRetried={markRetried}
+                    onDeleted={markDeleted}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <nav className="photo-pager" aria-label="เลือกหน้ารูป">
+            <span className="hint">
+              แสดง {first}–{last} จาก {total} รูป
+            </span>
+            <div className="photo-pager__buttons">
+              <button
+                type="button"
+                className="btn btn--outline btn--small"
+                onClick={() => setPage((p) => p - 1)}
+                disabled={page <= 1}
+              >
+                <IconChevronLeft size={16} />
+                ก่อนหน้า
+              </button>
+              <span className="photo-pager__page">
+                {page} / {pageCount}
+              </span>
+              <button
+                type="button"
+                className="btn btn--outline btn--small"
+                onClick={() => setPage((p) => p + 1)}
+                disabled={page >= pageCount}
+              >
+                ถัดไป
+                <IconChevronRight size={16} />
+              </button>
+            </div>
+          </nav>
         </>
       )}
     </section>

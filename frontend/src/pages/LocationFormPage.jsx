@@ -249,7 +249,6 @@ export function LocationFormPage() {
                 onDelete={handleImageDelete}
               />
 
-              {isEdit && canEdit && <LineImagesCard locationId={id} />}
             </div>
 
             <section className="card">
@@ -275,6 +274,8 @@ export function LocationFormPage() {
           </div>
         </fieldset>
       </form>
+
+      {isEdit && canEdit && <LineImagesCard locationId={id} />}
 
       {isEdit && canEdit && <ReadingForm locationId={id} />}
     </div>
