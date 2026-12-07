@@ -6,7 +6,7 @@ import { assertCanEditLocation } from '../lib/authz.js';
 import { resolveUpload } from '../lib/uploads.js';
 import { enqueueImage } from '../lib/interpretation.js';
 import { getInterpreter } from '../lib/ai/index.js';
-import { dayFolder, removeUpload, storeImage } from '../lib/uploads.js';
+import { dayFolder, removeEmptyFolders, removeUpload, storeImage } from '../lib/uploads.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { uploadImage } from '../middleware/upload.js';
 
@@ -141,6 +141,28 @@ images.get('/:id/file', async (req, res, next) => {
 
 // Admin-only view of every AI attempt for a photo, including what the provider actually sent back.
 // raw_response can hold provider error text, so it is never part of the normal image list.
+// Latest interpretation of one photo, in the same shape as `ai_result` in the image list
+images.get('/:id/ai-result', async (req, res, next) => {
+  try {
+    const image = await one(`SELECT id, location_id FROM images WHERE id = $1`, [req.params.id]);
+    if (!image) throw notFound('ไม่พบรูปนี้');
+    const location = await one(`SELECT * FROM locations WHERE id = $1`, [image.location_id]);
+    assertCanEditLocation(req.user, location);
+    const r = await one(
+      `SELECT status AS ai_status, confidence::float8 AS ai_confidence, raw_response AS ai_raw,
+              created_at AS ai_created_at
+         FROM ai_image_results
+        WHERE image_id = $1
+     ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [image.id]
+    );
+    res.json({ data: r ? toAiResult(r) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
 images.get('/:id/ai-responses', requireAdmin, async (req, res, next) => {
   try {
     const image = await one(`SELECT id FROM images WHERE id = $1`, [req.params.id]);
@@ -186,6 +208,7 @@ images.delete('/:id', requireAdmin, async (req, res, next) => {
     }
     // A file that is already missing is fine (rm with force)
     await removeUpload(row.file_path);
+    await removeEmptyFolders(row.file_path);
     await one(`UPDATE images SET file_path = NULL WHERE id = $1 RETURNING id`, [row.id]);
     res.json({ data: { id: row.id, status: 'deleted' } });
   } catch (err) {

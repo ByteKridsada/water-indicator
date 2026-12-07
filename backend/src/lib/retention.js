@@ -1,5 +1,5 @@
 import { query } from '../db.js';
-import { removeUpload } from './uploads.js';
+import { removeEmptyFolders, removeUpload } from './uploads.js';
 
 // Original photos are kept for 24 hours after a successful interpretation, then the file is
 // deleted. The row and its ai_image_results stay. Only 'processed' images are ever deleted, so a
@@ -24,6 +24,7 @@ export async function deleteExpiredImages() {
     try {
       // rm with force: a file that is already gone counts as deleted
       await removeUpload(row.file_path);
+      await removeEmptyFolders(row.file_path);
       // the status guard keeps a concurrent change (e.g. a manual edit) from being overwritten
       await query(
         `UPDATE images SET status = 'deleted', file_path = NULL, deleted_at = now()

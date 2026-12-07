@@ -27,11 +27,33 @@ export async function storeImage(file, folder, ownerId, subfolder = '') {
   const kind = detectImageType(file.buffer);
   const relative = path.join(folder, ownerId, subfolder, `${randomUUID()}.${kind.ext}`);
   const absolute = resolveUpload(relative);
-  await fs.mkdir(path.dirname(absolute), { recursive: true });
-  await fs.writeFile(absolute, file.buffer);
+  try {
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    await fs.writeFile(absolute, file.buffer);
+  } catch (err) {
+    // removeEmptyFolders can drop the day folder between mkdir and write; recreate it once
+    if (err.code !== 'ENOENT') throw err;
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    await fs.writeFile(absolute, file.buffer);
+  }
   return { relative, kind, bytes: file.buffer.length };
 }
 
 export async function removeUpload(relative) {
   if (relative) await fs.rm(resolveUpload(relative), { force: true });
+}
+
+// After a file is deleted, drop its day folder and then its owner folder when they are empty.
+// The top folder (e.g. line-images) is never removed. rmdir refuses a folder that still has files.
+export async function removeEmptyFolders(relative) {
+  if (!relative) return;
+  const parts = path.dirname(relative).split(path.sep);
+  // <folder>/<ownerId>/<day>: climb at most two levels, never the top folder itself
+  for (let depth = parts.length; depth > 1 && depth > parts.length - 2; depth--) {
+    try {
+      await fs.rmdir(resolveUpload(parts.slice(0, depth).join(path.sep)));
+    } catch {
+      return; // not empty, already gone, or not removable: leave it
+    }
+  }
 }

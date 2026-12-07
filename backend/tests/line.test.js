@@ -985,3 +985,26 @@ test('admin can read every AI response of a photo; members cannot', async (t) =>
   assert.equal(bad.response.detail, 'upstream 503 SECRET');
   assert.equal(ok.provider, 'fake:m');
 });
+
+test('GET /images/:id/ai-result: latest result for the team and admin, null before any, 403/401/404 otherwise', async (t) => {
+  t.after(() => setInterpreter(null));
+  const s = await setupLinked('ai-result');
+  const member = await loginMember(s);
+  const { row } = await postImageEvent(s.lineUserId);
+  const get = (id, token) => call(`/api/v1/images/${id}/ai-result`, { token });
+  assert.equal((await get(row.id)).status, 401);
+  assert.equal((await get(crypto.randomUUID(), member)).status, 404);
+  assert.equal((await get(row.id, (await mkUser('ai-result-outsider@example.org')).token)).status, 403);
+  assert.equal((await get(row.id, member)).data.data, null);
+  const text = JSON.stringify({ is_test_strip: true, brand_guess: 'X', readings: [{ parameter: 'pH', value: 7, value_text: '7', unit: null, confidence: 0.9 }], notes: '' });
+  setInterpreter({ provider: 'fake', model: 'm', interpret: async () => ({ text }) });
+  await interpretation.processImage(row.id);
+  for (const token of [member, s.admin]) {
+    const res = await get(row.id, token);
+    assert.equal(res.status, 200);
+    assert.equal(res.data.data.status, 'success');
+    assert.equal(res.data.data.brand_guess, 'X');
+    assert.equal(res.data.data.readings[0].parameter, 'pH');
+    assert.equal(res.data.data.raw_response, undefined);
+  }
+});

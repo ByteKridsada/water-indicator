@@ -504,3 +504,29 @@ test('retention skips an image it cannot delete and carries on', async () => {
     console.error = err;
   }
 });
+
+test('retention removes empty day and owner folders but keeps the top folder and non-empty ones', async () => {
+  const { deleteExpiredImages } = await import('../src/lib/retention.js');
+  const exists = (p) => fs.access(p).then(() => true, () => false);
+  const top = path.resolve(config.uploadDir, 'prune-test');
+  const mk = async (rel) => {
+    const abs = path.resolve(top, rel);
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    await fs.writeFile(abs, PNG_BYTES);
+    const r = await query(
+      `INSERT INTO images (location_id, line_user_id, file_path, status, expires_at)
+       VALUES ($1, 'U-test', $2, 'processed', now() - interval '1 minute') RETURNING id`,
+      [loc.id, path.join('prune-test', rel)]
+    );
+    return r.rows[0].id;
+  };
+  await mk('u1/2026-01-01/a.png'); // alone in its day and owner folder
+  await mk('u2/2026-01-01/b.png'); // shares the owner folder with a surviving day
+  await fs.mkdir(path.resolve(top, 'u2/2026-01-02'), { recursive: true });
+  await fs.writeFile(path.resolve(top, 'u2/2026-01-02/keep.png'), PNG_BYTES);
+  await deleteExpiredImages();
+  assert.equal(await exists(path.resolve(top, 'u1')), false);
+  assert.equal(await exists(path.resolve(top, 'u2/2026-01-01')), false);
+  assert.equal(await exists(path.resolve(top, 'u2/2026-01-02/keep.png')), true);
+  assert.equal(await exists(top), true);
+});
