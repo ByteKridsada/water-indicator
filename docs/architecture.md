@@ -13,7 +13,7 @@
 | Auth | JWT + bcrypt | Stateless, ไม่ต้องมี session store เพิ่ม |
 | File storage | Local disk (`/uploads/{locationId}/{yyyy-mm-dd}/`) | พอสำหรับ prototype งบจำกัด, โครงสร้าง path ออกแบบให้ย้ายขึ้น S3-compatible ได้ในอนาคตโดยไม่กระทบ schema |
 | AI แปลผลภาพ | เรียกผ่าน external API ด้วยโมดูล `backend/src/lib/ai/` (เลือก provider ด้วย `AI_PROVIDER`, ตอนนี้มี Gemini ก่อน) และ worker คิวทีละรูปใน `backend/src/lib/interpretation.js` | ไม่ล็อกกับ provider เดียว สวอปได้ถ้า provider เปลี่ยนราคา/เงื่อนไข |
-| Job scheduler | `node-cron` ใน backend process เดียวกัน | ไม่ต้องมี infra แยก, พอสำหรับ job ลบไฟล์ทุก 24 ชม. |
+| Job scheduler | `setInterval` ใน backend process เดียวกัน | ไม่ต้องมี infra แยก ไม่ต้องลง dependency เพิ่ม, พอสำหรับ job ลบไฟล์ทุก 1 ชม. |
 | Deploy | Docker Compose (app + postgres) บน VPS เดียว | ต้นทุนต่ำ เหมาะกับงบ 50,000 บาท |
 
 ## 2. Component Diagram
@@ -73,7 +73,7 @@ sequenceDiagram
     W->>D: insert images(location_id, line_user_id, user_id, line_message_id, file_path, received_at, expires_at=+24h)
     W->>A: เข้าคิวแปลผล (worker ทีละรูป, AI_PROVIDER=none = ปิด)
     A->>D: insert ai_image_results (เฟส 1; indicator_readings source='ai' ยังไม่ implement)
-    Note over D,S: Cron ทุกชั่วโมง (ยังไม่ implement): หา images ที่ expires_at < now() และยังไม่ถูกลบ -> ลบไฟล์จริง, อัปเดต status='deleted', เก็บ row/ผลไว้ใน DB ต่อ
+    Note over D,S: ทุกชั่วโมง: หา images ที่ status='processed' และ expires_at < now() (expires_at เริ่มนับตอนแปลผลสำเร็จ) -> ลบไฟล์จริง, อัปเดต status='deleted', เก็บ row/ผลไว้ใน DB ต่อ
 ```
 
 ## 4. Users vs. Locations vs. Teams — ทำไมต้องแยกเส้นทางกัน
@@ -95,7 +95,7 @@ users ──o{ locations       (audit เท่านั้น: created_by_user_
 
 ## 5. Data Retention
 
-- (ออกแบบไว้ — **ยังไม่ implement** ตอนนี้รูปจาก LINE อยู่บน disk และใน `images` ต่อไปจนกว่า job นี้จะมี) ไฟล์รูปต้นฉบับ (`images.file_path`) เก็บไว้สูงสุด **24 ชั่วโมง** หลังจากนั้น cron job จะลบไฟล์จริงออกจาก disk และตั้ง `images.status = 'deleted'`, `images.file_path = NULL`
+- ไฟล์รูปต้นฉบับ (`images.file_path`) ถูกลบ **24 ชั่วโมงหลังแปลผลสำเร็จ** (ตั้ง `expires_at = now() + 24h` ตอนเปลี่ยนเป็น `processed`) โดย job ใน `backend/src/lib/retention.js` ที่รันตอน API เริ่มและทุก 1 ชั่วโมง (`setInterval`) ลบเฉพาะ `status='processed'` รูปที่ยังรอคิวหรือ `failed` ไม่ถูกลบเพื่อให้แปลผลใหม่ได้ ลบไฟล์แล้วตั้ง `status='deleted'`, `file_path=NULL`, `deleted_at=now()`
 - ผลการแปลผล **ไม่ถูกลบ** เฟส 1 เก็บผลใน `ai_image_results` เท่านั้น และ **ยังไม่เขียน `indicator_readings`** (ยังไม่ขึ้นแผนที่/กราฟ) เมื่อเขียนแล้วค่าใน `indicator_readings` จะไม่ถูกลบเช่นกัน
 
 ## 6. Role & Access

@@ -91,6 +91,12 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
               </div>
             )}
 
+            {status === 'processed' && image.expires_at && (
+              <p className="hint">
+                รูปต้นฉบับจะถูกลบอัตโนมัติเมื่อ {formatDateTime(image.expires_at)} ผลแปลยังเก็บไว้
+              </p>
+            )}
+
             {!aiEnabled && pendingStatus && <p className="hint">ยังไม่ได้เปิดใช้การแปลผลด้วย AI รูปนี้จะยังไม่มีผลแปล</p>}
 
             {retryError && (

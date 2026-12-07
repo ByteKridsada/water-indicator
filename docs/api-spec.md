@@ -312,20 +312,22 @@ POST /webhook/line          (อยู่นอก /api/v1 · ไม่ใช้
 
 ## 10. Scheduled Job — 24h retention
 
-ไม่ใช่ endpoint แต่เป็นส่วนที่ต้อง implement ให้ตรงกับ TOR v2 ข้อ 1.3.4
+implement แล้วใน `backend/src/lib/retention.js` (TOR v2 ข้อ 1.3.4) รันตอน API เริ่มและทุก 1 ชั่วโมงด้วย `setInterval` ไฟล์จึงอาจอยู่เกินกำหนดได้ราว 1 ชม.
 
 ```
-ทุก 1 ชั่วโมง:
-  SELECT id, file_path FROM images
-  WHERE expires_at < now() AND status <> 'deleted'
+SELECT id, file_path FROM images
+ WHERE status = 'processed' AND expires_at < now()
+ ORDER BY expires_at LIMIT 100
 
-  ต่อ record:  ลบไฟล์จริงออกจาก disk
-               UPDATE images SET status='deleted', file_path=NULL, deleted_at=now()
+ต่อ record:  ลบไฟล์จริงออกจาก disk
+             UPDATE images SET status='deleted', file_path=NULL, deleted_at=now()
 ```
 
-`ai_image_results` และ `indicator_readings` **ไม่ถูกแตะ** — ผลแปลผลและค่าตัวชี้วัดต้องอยู่ต่อเพื่อแสดงบนแผนที่และกราฟ
-
-ต้องทนกรณีไฟล์หายไปแล้ว (เคยลบสำเร็จแต่ update DB ไม่สำเร็จ) — ถือว่าสำเร็จและ update DB ต่อ ไม่ใช่ throw
+- **นับ 24 ชม. จากตอนแปลผลสำเร็จ** (worker ตั้ง `expires_at = now() + 24h` ตอนเป็น `processed`) ไม่ใช่ตอนรับรูป · `low_confidence` ก็นับเป็น `processed`
+- **ลบเฉพาะ `processed`** รูป `received`/`processing`/`failed` ไม่ถูกลบ เพื่อให้แปลผลใหม่ได้ (ต่างจาก TOR ที่ไม่แยกสถานะ ควรแจ้งเจ้าของโครงการ)
+- `ai_image_results` และ `indicator_readings` **ไม่ถูกแตะ**
+- ไฟล์หายไปแล้วถือว่าสำเร็จและอัปเดต DB ต่อ · ลบรูปใดไม่ได้ให้ข้ามและลองใหม่รอบหน้า
+- รูป `deleted` ไม่อยู่ในรายการ `GET /locations/:id/images` และ `GET /images/:id/file` ตอบ 410
 
 ---
 

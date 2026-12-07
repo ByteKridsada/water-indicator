@@ -430,3 +430,70 @@ test('minimum interval holds between images enqueued after the queue went idle',
     Object.assign(config.ai, saved);
   }
 });
+
+test('success starts the 24 hour retention clock', async () => {
+  setInterpreter(fakeReturning(strip()));
+  const id = await makeImage();
+  await query(`UPDATE images SET expires_at = now() - interval '1 hour' WHERE id=$1`, [id]);
+  assert.equal(await worker.processImage(id), 'processed');
+  const r = (await query(
+    `SELECT extract(epoch FROM (expires_at - now())) AS secs FROM images WHERE id=$1`, [id]
+  )).rows[0];
+  assert.ok(r.secs > 23.9 * 3600 && r.secs <= 24 * 3600, `secs ${r.secs}`);
+});
+
+test('retention deletes only expired processed photos and keeps their results', async () => {
+  const { deleteExpiredImages } = await import('../src/lib/retention.js');
+  const expire = (id) => query(`UPDATE images SET expires_at = now() - interval '1 minute' WHERE id=$1`, [id]);
+  const abs = async (id) => path.resolve(config.uploadDir, (await query('SELECT file_path FROM images WHERE id=$1', [id])).rows[0].file_path);
+  const exists = (p) => fs.access(p).then(() => true, () => false);
+
+  setInterpreter(fakeReturning(strip()));
+  const done = await makeImage();           // processed and expired -> deleted
+  await worker.processImage(done);
+  await expire(done);
+  const fresh = await makeImage();          // processed, not expired -> kept
+  await worker.processImage(fresh);
+  const pending = await makeImage();        // received but expired -> kept (never interpreted)
+  await expire(pending);
+  const failed = await makeImage({ status: 'failed' }); // failed and expired -> kept for retry
+  await expire(failed);
+  const gone = await makeImage({ withFile: false });    // processed, file already missing -> still marked deleted
+  await query(`UPDATE images SET status='processed', expires_at = now() - interval '1 minute' WHERE id=$1`, [gone]);
+
+  const doneFile = await abs(done);
+  const keptFiles = [await abs(fresh), await abs(pending), await abs(failed)];
+  assert.equal(await deleteExpiredImages(), 2);
+
+  const row = (await query('SELECT status, file_path, deleted_at FROM images WHERE id=$1', [done])).rows[0];
+  assert.equal(row.status, 'deleted');
+  assert.equal(row.file_path, null);
+  assert.ok(row.deleted_at);
+  assert.equal(await exists(doneFile), false);
+  assert.equal((await state(done)).results.length, 1); // the AI result stays
+  assert.equal((await state(gone)).img, 'deleted');
+  assert.equal((await state(fresh)).img, 'processed');
+  assert.equal((await state(pending)).img, 'received');
+  assert.equal((await state(failed)).img, 'failed');
+  for (const p of keptFiles) assert.equal(await exists(p), true);
+  assert.equal(await deleteExpiredImages(), 0); // nothing left to do
+});
+
+test('retention skips an image it cannot delete and carries on', async () => {
+  const { deleteExpiredImages } = await import('../src/lib/retention.js');
+  const err = console.error;
+  console.error = () => {};
+  try {
+    const bad = await makeImage();
+    const good = await makeImage();
+    await query(`UPDATE images SET status='processed', expires_at = now() - interval '2 minutes' WHERE id=$1`, [bad]);
+    await query(`UPDATE images SET status='processed', expires_at = now() - interval '1 minute' WHERE id=$1`, [good]);
+    // a path outside UPLOAD_DIR makes removeUpload throw, standing in for any delete failure
+    await query(`UPDATE images SET file_path = '../outside.png' WHERE id=$1`, [bad]);
+    assert.equal(await deleteExpiredImages(), 1);
+    assert.equal((await state(bad)).img, 'processed');
+    assert.equal((await state(good)).img, 'deleted');
+  } finally {
+    console.error = err;
+  }
+});

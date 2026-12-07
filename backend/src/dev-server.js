@@ -7,6 +7,7 @@ import { setClient } from './db.js';
 import { runMigrations } from './migrate.js';
 import { createApp } from './app.js';
 import { startInterpretationWorker } from './lib/interpretation.js';
+import { startRetentionJob } from './lib/retention.js';
 
 const SOCKET_PORT = Number(process.env.PGLITE_PORT || 5433);
 
@@ -28,4 +29,5 @@ createApp().listen(config.port, () => {
   console.log(`Dev API (PGlite) ready at http://localhost:${config.port}`);
   console.log(`PGlite database open to local tools at postgres://postgres@127.0.0.1:${SOCKET_PORT}/postgres`);
   startInterpretationWorker();
+  startRetentionJob();
 });
