@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { fetchLocationPhotoUrl, listLocationImages, retryImageInterpretation } from '../api/locations.js';
+import {
+  deleteLineImage,
+  fetchLocationPhotoUrl,
+  listLocationImages,
+  retryImageInterpretation,
+} from '../api/locations.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { formatDateTime, timeAgo } from '../lib/format.js';
 import { AiResultDialog } from './AiResultDialog.jsx';
 
@@ -10,12 +16,14 @@ function statusPill(status, aiResult, aiEnabled) {
   if (isPending(status) && !aiEnabled) return null;
   if (isPending(status)) return { text: 'รอแปลผล', className: 'pill--neutral' };
   if (status === 'failed') return { text: 'แปลผลไม่สำเร็จ', className: 'pill--neutral' };
-  if (status === 'processed' && aiResult) {
+  // a deleted photo keeps its results, so it is summarised the same way as a processed one
+  if ((status === 'processed' || status === 'deleted') && aiResult) {
     if (aiResult.status === 'success') return { text: 'แปลผลแล้ว', className: 'pill--teal' };
     if (aiResult.status === 'low_confidence') {
       return { text: 'แปลผลแล้ว · ความมั่นใจต่ำ', className: 'pill--indigo' };
     }
   }
+  if (status === 'deleted') return { text: 'ลบรูปแล้ว', className: 'pill--neutral' };
   return null;
 }
 
@@ -25,7 +33,8 @@ const POLL_MS = 4000;
 
 // One thumbnail. It loads its own blob and revokes the object URL on unmount, like a
 // SwiftUI view owning an image loader that is released when the view goes away.
-function Photo({ image, aiEnabled, onRetried }) {
+function Photo({ image, aiEnabled, onRetried, onDeleted }) {
+  const { user } = useAuth();
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
   // status comes from the parent list, which polls while any image is waiting for AI
@@ -33,8 +42,12 @@ function Photo({ image, aiEnabled, onRetried }) {
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState('');
   const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
+    // a deleted photo has no file to load
+    if (!image.file_url) return undefined;
     let cancelled = false;
     let objectUrl = null;
     fetchLocationPhotoUrl(image.file_url)
@@ -70,9 +83,24 @@ function Photo({ image, aiEnabled, onRetried }) {
     }
   }
 
+  async function handleDelete() {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteLineImage(image.id);
+      setOpen(false);
+      onDeleted(image.id);
+    } catch (err) {
+      setDeleteError(err.message || 'ลบรูปไม่สำเร็จ');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const pending = aiEnabled && isPending(status);
   const pill = statusPill(status, image.ai_result, aiEnabled);
-  const readingCount = status === 'processed' ? (image.ai_result?.readings?.length ?? 0) : 0;
+  const hasResult = image.ai_result && image.ai_result.status !== 'failed';
+  const readingCount = hasResult && (status === 'processed' || status === 'deleted') ? image.ai_result.readings.length : 0;
   // the tile only summarizes; readings, failure reason and retry live in the dialog
   const action = readingCount > 0 ? `ดูผลแปล ${readingCount} ค่า` : status === 'failed' ? 'ดูรายละเอียด' : 'ดูรูป';
 
@@ -83,7 +111,9 @@ function Photo({ image, aiEnabled, onRetried }) {
           {src ? (
             <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
           ) : (
-            <span className="photo-tile__placeholder">{failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}</span>
+            <span className="photo-tile__placeholder">
+              {status === 'deleted' ? 'รูปถูกลบแล้ว' : failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}
+            </span>
           )}
         </span>
         <span className="photo-tile__meta">
@@ -111,6 +141,10 @@ function Photo({ image, aiEnabled, onRetried }) {
           retrying={retrying}
           retryError={retryError}
           onRetry={handleRetry}
+          canDelete={user?.role === 'admin' && status !== 'deleted' && status !== 'processing'}
+          deleting={deleting}
+          deleteError={deleteError}
+          onDelete={handleDelete}
           onClose={() => setOpen(false)}
         />
       )}
@@ -162,6 +196,10 @@ export function LineImagesCard({ locationId }) {
   }, [hasPending, locationId]);
 
   // the retry route already flipped the row to "received"; mirror it so polling starts at once
+  function markDeleted(id) {
+    setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'deleted', file_url: null } : image)));
+  }
+
   function markRetried(id) {
     setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'received' } : image)));
   }
@@ -188,7 +226,7 @@ export function LineImagesCard({ locationId }) {
         <>
           <ul className="photo-grid">
             {images.map((image) => (
-              <Photo key={image.id} image={image} aiEnabled={aiEnabled} onRetried={markRetried} />
+              <Photo key={image.id} image={image} aiEnabled={aiEnabled} onRetried={markRetried} onDeleted={markDeleted} />
             ))}
           </ul>
           {total > images.length && <p className="hint">แสดง {images.length} จาก {total} รูป</p>}

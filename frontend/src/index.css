@@ -1779,6 +1779,7 @@ fieldset {
   top: 96px;
   display: flex;
   justify-content: center;
+  align-items: center;
   min-height: 160px;
   border-radius: 20px;
   background: var(--surface-soft);
@@ -1919,4 +1920,20 @@ fieldset {
   .ai-progress__bar::after {
     animation: none;
   }
+}
+
+/* admin: delete the original photo (two-step) */
+.ai-delete-confirm {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--danger-tint);
+}
+
+.ai-delete-confirm__actions {
+  display: flex;
+  gap: 10px;
 }

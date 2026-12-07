@@ -582,18 +582,21 @@ test('image list: newest first, uploaded_by, paging, no line_user_id, authz', as
   // force a deterministic order and a deleted row
   await one(`UPDATE images SET received_at = now() - interval '3 hours' WHERE id = $1 RETURNING id`, [a.id]);
   await one(`UPDATE images SET received_at = now() - interval '1 hours' WHERE id = $1 RETURNING id`, [b.id]);
-  await one(`UPDATE images SET status = 'deleted', file_path = NULL WHERE id = $1 RETURNING id`, [c.id]);
+  await one(`UPDATE images SET status = 'deleted', file_path = NULL, received_at = now() - interval '4 hours' WHERE id = $1 RETURNING id`, [c.id]);
   // an image with no user attached
   await one(`UPDATE images SET user_id = NULL, received_at = now() - interval '2 hours' WHERE id = $1 RETURNING id`, [a.id]);
 
   const member = (await call('/api/v1/auth/login', { method: 'POST', body: { email: s.user.email, password: PASSWORD } })).data.data.token;
   const res = await call(`/api/v1/locations/${s.locationId}/images`, { token: member });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.data.data.map((i) => i.id), [b.id, a.id]);
+  // the deleted photo stays in the list (its AI results are still worth seeing), without a file
+  assert.deepEqual(res.data.data.map((i) => i.id), [b.id, a.id, c.id]);
+  assert.equal(res.data.data[2].status, 'deleted');
+  assert.equal(res.data.data[2].file_url, null);
   assert.deepEqual(res.data.data[0].uploaded_by, { first_name: 'สุชาดา', last_name: 'อินทร' });
   assert.equal(res.data.data[1].uploaded_by, null);
   assert.equal(res.data.data[0].file_url, `/api/v1/images/${b.id}/file`);
-  assert.deepEqual(res.data.meta, { page: 1, limit: 20, total: 2, ai_enabled: false });
+  assert.deepEqual(res.data.meta, { page: 1, limit: 20, total: 3, ai_enabled: false });
   assert.ok(!JSON.stringify(res.data).includes('line_user_id'));
   assert.ok(!JSON.stringify(res.data).includes(s.lineUserId));
 
@@ -790,4 +793,38 @@ test('retry: failed -> received, 409 for processed, 410 when file gone, 403 outs
 
   assert.equal((await retry(crypto.randomUUID())).status, 404);
   assert.equal((await retry(failedId, s.admin)).status, 409);
+});
+
+test('admin deletes a photo: file removed, row and AI results kept; others are refused', async () => {
+  const s = await setupLinked('admin-del');
+  const member = await loginMember(s);
+  const { row } = await postImageEvent(s.lineUserId);
+  await one(
+    `INSERT INTO ai_image_results (image_id, ai_provider, status, raw_response) VALUES ($1, 'fake:m', 'success', $2) RETURNING id`,
+    [row.id, JSON.stringify({ output: { readings: [] } })]
+  );
+  const del = (id, token) => call(`/api/v1/images/${id}`, { token, method: 'DELETE' });
+  const filePath = (await import("node:path")).resolve(process.env.UPLOAD_DIR, (await one(`SELECT file_path FROM images WHERE id = $1`, [row.id])).file_path);
+
+  assert.equal((await del(row.id)).status, 401);
+  assert.equal((await del(row.id, member)).status, 403); // members cannot delete, even in their own team
+  assert.equal((await del(crypto.randomUUID(), s.admin)).status, 404);
+
+  await one(`UPDATE images SET status = 'processing' WHERE id = $1 RETURNING id`, [row.id]);
+  assert.equal((await del(row.id, s.admin)).status, 409);
+  await one(`UPDATE images SET status = 'processed' WHERE id = $1 RETURNING id`, [row.id]);
+
+  const res = await del(row.id, s.admin);
+  assert.equal(res.status, 200);
+  assert.equal(res.data.data.status, 'deleted');
+  const after = await one(`SELECT status, file_path, deleted_at FROM images WHERE id = $1`, [row.id]);
+  assert.equal(after.status, 'deleted');
+  assert.equal(after.file_path, null);
+  assert.ok(after.deleted_at);
+  await assert.rejects(fsp.access(filePath));
+  assert.equal((await one(`SELECT count(*)::int AS n FROM ai_image_results WHERE image_id = $1`, [row.id])).n, 1);
+  assert.equal((await del(row.id, s.admin)).status, 410);
+
+  const list = (await call(`/api/v1/locations/${s.locationId}/images`, { token: member })).data.data;
+  assert.equal(list.find((i) => i.id === row.id).ai_result.status, 'success');
 });

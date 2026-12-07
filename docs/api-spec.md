@@ -243,6 +243,7 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 | GET | `/locations/:id/images` | `canEditLocation` | รายการ record ภาพ (ไม่รวม `status='deleted'`), `?page=&limit=` · ไม่ส่ง `line_user_id` ออก ส่ง `uploaded_by` (ชื่อ-นามสกุล) แทน |
 | GET | `/images/:id/file` | `canEditLocation` | ไฟล์ต้นฉบับ — **410 Gone** ถ้าถูกลบตาม retention แล้ว |
 | GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ใช้ฟิลด์ `ai_result` ในรายการด้านบนแทนไปก่อน |
+| DELETE | `/images/:id` | **admin เท่านั้น** | ลบไฟล์รูปต้นฉบับ ตั้ง `status='deleted'`, `file_path=NULL` **เก็บแถวและ `ai_image_results` ไว้** -> 200 `{ data: { id, status: 'deleted' } }` · 404 ไม่พบ · 409 `IMAGE_BUSY` ถ้ากำลังแปลผล · 410 ถ้าลบไปแล้ว · รูป `deleted` ยังอยู่ในรายการ (`file_url: null`) เพื่อให้เห็นผลแปล |
 | POST | `/images/:id/retry` | `canEditLocation` | สั่งแปลผลใหม่ (เฉพาะ `status='failed'`) -> 200 `{ data: { id, status: 'received' } }` · 404 ไม่พบ · 409 `NOT_RETRYABLE` ถ้าสถานะอื่น · 410 `GONE` ถ้าไฟล์ถูกลบแล้ว |
 
 **`ai_result` (implement แล้ว, เฟส 1):** แต่ละรายการใน `GET /locations/:id/images` มี `ai_result` เป็น `null` (ยังไม่มีผล) หรือ `{ status: 'success'|'low_confidence'|'failed', confidence, reason, brand_guess, readings, created_at }` · `reason` เป็นรหัสเท่านั้น: `not_a_strip` · `file_missing` · `invalid_output` · `provider_error` (ข้อความดิบจาก provider เก็บใน `raw_response.detail` ไม่ส่งให้ client) · `meta.ai_enabled` บอกว่าเปิด AI อยู่หรือไม่ (`false` เมื่อ `AI_PROVIDER=none` หน้าเว็บจึงไม่รอผล) · worker ลองซ้ำเมื่อเกิดข้อผิดพลาดที่ไม่คาดคิดสูงสุด 3 ครั้งแล้วตั้งสถานะ `failed` · เว้นช่วงระหว่างการเรียก AI ตาม `AI_MIN_INTERVAL_MS` แม้คิวว่างไปแล้ว
@@ -327,7 +328,7 @@ SELECT id, file_path FROM images
 - **ลบเฉพาะ `processed`** รูป `received`/`processing`/`failed` ไม่ถูกลบ เพื่อให้แปลผลใหม่ได้ (ต่างจาก TOR ที่ไม่แยกสถานะ ควรแจ้งเจ้าของโครงการ)
 - `ai_image_results` และ `indicator_readings` **ไม่ถูกแตะ**
 - ไฟล์หายไปแล้วถือว่าสำเร็จและอัปเดต DB ต่อ · ลบรูปใดไม่ได้ให้ข้ามและลองใหม่รอบหน้า
-- รูป `deleted` ไม่อยู่ในรายการ `GET /locations/:id/images` และ `GET /images/:id/file` ตอบ 410
+- รูป `deleted` ยังอยู่ในรายการ `GET /locations/:id/images` (`file_url: null`, ผลแปลยังแสดง) และ `GET /images/:id/file` ตอบ 410
 
 ---
 

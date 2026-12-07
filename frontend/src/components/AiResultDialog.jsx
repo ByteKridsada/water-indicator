@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatDateTime, timeAgo } from '../lib/format.js';
 
 const FAILURE_REASONS = {
@@ -10,8 +10,9 @@ const FAILURE_REASONS = {
 
 // The photo and what AI read from it, side by side so the values can be checked by eye.
 // The parent renders this only while a tile is open and unmounts it on onClose.
-export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, onClose }) {
+export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, retrying, retryError, onRetry, canDelete, deleting, deleteError, onDelete, onClose }) {
   const dialogRef = useRef(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   // Open as a modal on mount ≈ presenting a .sheet in SwiftUI (same pattern as UserEditDialog).
   // No cleanup close(): it would fire "close" and unmount the dialog again under StrictMode.
@@ -26,7 +27,9 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
   }
 
   const aiResult = image.ai_result;
-  const readings = status === 'processed' ? (aiResult?.readings ?? []) : [];
+  // a deleted photo keeps the readings it produced
+  const hasReadings = (status === 'processed' || status === 'deleted') && aiResult && aiResult.status !== 'failed';
+  const readings = hasReadings ? aiResult.readings : [];
   const pendingStatus = status === 'received' || status === 'processing';
   const waiting = aiEnabled && pendingStatus;
   const titleId = `ai-result-title-${image.id}`;
@@ -62,7 +65,9 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
             {src ? (
               <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
             ) : (
-              <span className="photo-tile__placeholder">ยังไม่มีรูปให้แสดง</span>
+              <span className="photo-tile__placeholder">
+                {status === 'deleted' ? 'รูปต้นฉบับถูกลบแล้ว' : 'ยังไม่มีรูปให้แสดง'}
+              </span>
             )}
           </div>
 
@@ -97,7 +102,13 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
               </p>
             )}
 
+            {status === 'deleted' && <p className="hint">รูปต้นฉบับถูกลบแล้ว ผลแปลยังเก็บไว้</p>}
+
             {!aiEnabled && pendingStatus && <p className="hint">ยังไม่ได้เปิดใช้การแปลผลด้วย AI รูปนี้จะยังไม่มีผลแปล</p>}
+
+            {status === 'deleted' && readings.length === 0 && (
+              <p className="hint">ไม่มีผลแปลที่เก็บไว้สำหรับรูปนี้</p>
+            )}
 
             {retryError && (
               <p className="form-error" role="alert">
@@ -126,6 +137,37 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
                   })}
                 </ul>
               </>
+            )}
+
+            {deleteError && (
+              <p className="form-error" role="alert">
+                {deleteError}
+              </p>
+            )}
+
+            {canDelete && !confirmingDelete && (
+              <button type="button" className="btn btn--danger btn--small" onClick={() => setConfirmingDelete(true)}>
+                ลบรูปต้นฉบับ
+              </button>
+            )}
+
+            {canDelete && confirmingDelete && (
+              <div className="ai-delete-confirm" role="group" aria-label="ยืนยันการลบรูป">
+                <p>ลบรูปนี้ถาวร ผลแปลยังเก็บไว้ แต่กู้รูปคืนหรือแปลผลใหม่ไม่ได้</p>
+                <div className="ai-delete-confirm__actions">
+                  <button type="button" className="btn btn--danger btn--small" onClick={onDelete} disabled={deleting}>
+                    {deleting ? 'กำลังลบ...' : 'ยืนยันลบรูป'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--small"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={deleting}
+                  >
+                    ยกเลิก
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

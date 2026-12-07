@@ -69,3 +69,9 @@ export async function retryImageInterpretation(imageId) {
   const { data } = await apiClient.post(`/images/${imageId}/retry`);
   return data.data;
 }
+
+// Admin only: removes the original photo file; the row and AI results stay.
+export async function deleteLineImage(imageId) {
+  const { data } = await apiClient.delete(`/images/${imageId}`);
+  return data.data;
+}

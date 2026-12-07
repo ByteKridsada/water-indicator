@@ -6,6 +6,8 @@ import { assertCanEditLocation } from '../lib/authz.js';
 import { resolveUpload } from '../lib/uploads.js';
 import { enqueueImage } from '../lib/interpretation.js';
 import { getInterpreter } from '../lib/ai/index.js';
+import { removeUpload } from '../lib/uploads.js';
+import { requireAdmin } from '../middleware/auth.js';
 
 // mounted at /api/v1/locations/:locationId/images
 export const locationImages = Router({ mergeParams: true });
@@ -41,7 +43,7 @@ locationImages.get('/', async (req, res, next) => {
     assertCanEditLocation(req.user, location);
 
     const total = await one(
-      `SELECT count(*)::int AS n FROM images WHERE location_id = $1 AND status <> 'deleted'`,
+      `SELECT count(*)::int AS n FROM images WHERE location_id = $1`,
       [location.id]
     );
     // line_user_id is deliberately not selected: it never leaves the server
@@ -58,7 +60,7 @@ locationImages.get('/', async (req, res, next) => {
             ORDER BY created_at DESC
                LIMIT 1
          ) r ON true
-        WHERE i.location_id = $1 AND i.status <> 'deleted'
+        WHERE i.location_id = $1
      ORDER BY i.received_at DESC, i.id DESC
         LIMIT $2 OFFSET $3`,
       [location.id, limit, (page - 1) * limit]
@@ -70,7 +72,8 @@ locationImages.get('/', async (req, res, next) => {
         received_at: r.received_at,
         expires_at: r.expires_at,
         status: r.status,
-        file_url: `/api/v1/images/${r.id}/file`,
+        // a deleted photo keeps its row and AI results but has no file to fetch
+        file_url: r.status === 'deleted' ? null : `/api/v1/images/${r.id}/file`,
         uploaded_by: r.user_id ? { first_name: r.first_name, last_name: r.last_name } : null,
         ai_result: toAiResult(r)
       })),
@@ -97,6 +100,32 @@ images.get('/:id/file', async (req, res, next) => {
       throw new AppError(410, 'GONE', 'รูปนี้ถูกลบตามนโยบายเก็บรักษาแล้ว');
     }
     res.sendFile(resolveUpload(row.file_path));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin removes the original photo; the row and its AI results stay.
+images.delete('/:id', requireAdmin, async (req, res, next) => {
+  try {
+    // One guarded UPDATE decides who wins: the worker only claims 'received' rows, so after this
+    // the photo can no longer be picked up, and a photo being interpreted right now is refused.
+    const row = await one(
+      `UPDATE images SET status = 'deleted', deleted_at = now()
+        WHERE id = $1 AND status IN ('received', 'processed', 'failed')
+        RETURNING id, file_path`,
+      [req.params.id]
+    );
+    if (!row) {
+      const current = await one(`SELECT status FROM images WHERE id = $1`, [req.params.id]);
+      if (!current) throw notFound('ไม่พบรูปนี้');
+      if (current.status === 'deleted') throw new AppError(410, 'GONE', 'รูปนี้ถูกลบไปแล้ว');
+      throw new AppError(409, 'IMAGE_BUSY', 'รูปนี้กำลังแปลผล รอให้เสร็จก่อนแล้วจึงลบ');
+    }
+    // A file that is already missing is fine (rm with force)
+    await removeUpload(row.file_path);
+    await one(`UPDATE images SET file_path = NULL WHERE id = $1 RETURNING id`, [row.id]);
+    res.json({ data: { id: row.id, status: 'deleted' } });
   } catch (err) {
     next(err);
   }
