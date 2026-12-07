@@ -85,6 +85,29 @@ export async function replyMessage(replyToken, texts) {
   }
 }
 
+// Push text messages to a user outside a webhook event, e.g. when AI interpretation finishes.
+// Unlike replies, pushes count against the channel's monthly message quota.
+export async function pushMessage(lineUserId, texts) {
+  if (override) return override.pushMessage(lineUserId, texts);
+  if (!config.line.channelAccessToken) return;
+  const res = await fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${config.line.channelAccessToken}`
+    },
+    body: JSON.stringify({
+      to: lineUserId,
+      messages: texts.slice(0, 5).map((text) => ({ type: 'text', text }))
+    }),
+    signal: AbortSignal.timeout(LINE_API_TIMEOUT_MS)
+  });
+  if (!res.ok) {
+    console.error(`LINE push failed with status ${res.status}`);
+    throw new AppError(502, 'LINE_API_ERROR', LINE_FAILED_MSG);
+  }
+}
+
 // Download a message's content (an image) from LINE, refusing anything over the upload limit
 export async function downloadContent(messageId) {
   if (override) return override.downloadContent(messageId);

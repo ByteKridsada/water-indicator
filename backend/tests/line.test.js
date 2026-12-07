@@ -290,7 +290,7 @@ const PNG_BYTES = Buffer.concat([
 const UUID_PNG = /^[0-9a-f-]{36}\.png$/;
 
 // Fakes record every reply and download; tests override `content` to simulate failures
-const bot = { replies: [], downloads: [], content: async () => PNG_BYTES };
+const bot = { replies: [], pushes: [], downloads: [], content: async () => PNG_BYTES };
 const botApi = {
   verifyIdToken: async (t) => {
     if (t === 'bad') throw new AppError(401, 'LINE_TOKEN_INVALID', 'x');
@@ -298,6 +298,9 @@ const botApi = {
   },
   replyMessage: async (replyToken, texts) => {
     bot.replies.push({ replyToken, texts });
+  },
+  pushMessage: async (to, texts) => {
+    bot.pushes.push({ to, texts });
   },
   downloadContent: async (id) => {
     bot.downloads.push(id);
@@ -308,6 +311,7 @@ const botApi = {
 test.before(() => line.setLineApi(botApi));
 function resetBot() {
   bot.replies = [];
+  bot.pushes = [];
   bot.downloads = [];
   bot.content = async () => PNG_BYTES;
 }
@@ -854,4 +858,64 @@ test('photos of different members and days go to separate folders', async () => 
   assert.notEqual(dirA, dirB);
   assert.ok(dirA.startsWith(nodePath.join('line-images', a.user.id) + nodePath.sep));
   assert.ok(dirB.startsWith(nodePath.join('line-images', b.user.id) + nodePath.sep));
+});
+
+test('LINE push tells the sender how interpretation ended', async (t) => {
+  t.after(() => setInterpreter(null));
+  resetBot();
+  const s = await setupLinked('interp-push');
+  const strip = (conf) => ({
+    is_test_strip: true,
+    brand_guess: null,
+    readings: [
+      { parameter: 'pH', value: 8.4, value_text: '8.4', unit: null, confidence: conf },
+      { parameter: 'Nitrate', value: 10, value_text: '10', unit: 'mg/L', confidence: conf }
+    ],
+    notes: ''
+  });
+
+  setInterpreter(fakeStrip(strip(0.9)));
+  const ok = (await postImageEvent(s.lineUserId)).row;
+  assert.equal(await interpretation.processImage(ok.id), 'processed');
+  assert.equal(bot.pushes.length, 1);
+  assert.equal(bot.pushes[0].to, s.lineUserId);
+  const text = bot.pushes[0].texts[0];
+  assert.ok(text.includes(s.locationName) && text.includes('อ่านได้ 2 ค่า'));
+  assert.ok(text.includes('• pH: 8.4') && text.includes('• Nitrate: 10 mg/L'));
+
+  setInterpreter(fakeStrip(strip(0.2)));
+  const low = (await postImageEvent(s.lineUserId)).row;
+  await interpretation.processImage(low.id);
+  assert.ok(bot.pushes[1].texts[0].includes('ความมั่นใจต่ำ'));
+
+  setInterpreter(fakeStrip({ is_test_strip: false, brand_guess: null, readings: [], notes: '' }));
+  const bad = (await postImageEvent(s.lineUserId)).row;
+  assert.equal(await interpretation.processImage(bad.id), 'failed');
+  assert.ok(bot.pushes[2].texts[0].includes('ไม่พบแถบวัด'));
+
+  setInterpreter({ provider: 'fake', model: 'm', interpret: async () => { throw new Error('boom SECRET'); } });
+  const err = (await postImageEvent(s.lineUserId)).row;
+  await interpretation.processImage(err.id);
+  assert.ok(bot.pushes[3].texts[0].includes('ไม่สำเร็จ'));
+  assert.ok(!bot.pushes.some((p) => p.texts.join('').includes('SECRET'))); // provider text never reaches LINE
+});
+
+test('a failing LINE push does not change the stored result', async (t) => {
+  t.after(() => {
+    setInterpreter(null);
+    line.setLineApi(botApi);
+  });
+  resetBot();
+  const s = await setupLinked('interp-push-fail');
+  const logged = console.error;
+  console.error = () => {};
+  line.setLineApi({ ...botApi, pushMessage: async () => { throw new Error('LINE down'); } });
+  setInterpreter(fakeStrip({ is_test_strip: true, brand_guess: null, readings: [{ parameter: 'pH', value: 7, value_text: '7', unit: null, confidence: 0.9 }], notes: '' }));
+  const { row } = await postImageEvent(s.lineUserId);
+  try {
+    assert.equal(await interpretation.processImage(row.id), 'processed');
+  } finally {
+    console.error = logged;
+  }
+  assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [row.id])).status, 'processed');
 });

@@ -5,6 +5,7 @@ import { getInterpreter, AiRateLimitError } from './ai/index.js';
 import { parseInterpretation } from './ai/result.js';
 import { resolveUpload } from './uploads.js';
 import { detectImageType } from '../middleware/upload.js';
+import { notifySender } from './lineNotify.js';
 
 // In-memory FIFO with a single consumer, so the AI provider sees one request at a time.
 // Nothing is lost on restart: rows stay in `images` and the sweep re-enqueues them.
@@ -38,6 +39,7 @@ async function setStatus(imageId, status) {
 async function fail(imageId, interpreter, raw) {
   await saveResult(imageId, interpreter, 'failed', { model: interpreter.model, ...raw });
   await setStatus(imageId, 'failed');
+  await notifySender(imageId, { status: 'failed', reason: raw.error });
   return 'failed';
 }
 
@@ -92,6 +94,7 @@ export async function processImage(imageId) {
       [imageId]
     );
     unexpectedFailures.delete(imageId);
+    await notifySender(imageId, { status, readings: output.readings });
     return 'processed';
   } catch (err) {
     // Unexpected DB or filesystem failure: hand the row back so the sweep retries it
@@ -100,6 +103,7 @@ export async function processImage(imageId) {
     if (attempts >= MAX_UNEXPECTED_FAILURES) {
       unexpectedFailures.delete(imageId);
       await setStatus(imageId, 'failed').catch(() => {});
+      await notifySender(imageId, { status: 'failed', reason: 'provider_error' });
       return 'failed';
     }
     unexpectedFailures.set(imageId, attempts);

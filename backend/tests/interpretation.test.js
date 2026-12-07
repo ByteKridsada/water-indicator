@@ -8,6 +8,7 @@ process.env.ADMIN_PASSWORD = 'admin-password-123';
 process.env.UPLOAD_DIR = './tmp-test-uploads-interp';
 process.env.BCRYPT_ROUNDS = '4';
 process.env.AI_PROVIDER = 'none'; // isolate from backend/.env
+process.env.LINE_CHANNEL_ACCESS_TOKEN = ''; // never call the real LINE API, even if backend/.env has a token
 
 const fs = await import('node:fs/promises');
 const path = await import('node:path');
