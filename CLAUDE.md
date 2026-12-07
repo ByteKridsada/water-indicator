@@ -35,7 +35,7 @@ npm run lint
 - Don't invent answers to these open requirements (`docs/api-spec.md` §11):
   1. What Meta Data 1 stores (free text for now)
   2. Water-quality thresholds (no status field or threshold lines until these exist)
-  3. Whether the map is public (authentication required for now)
+  3. (Answered 2026-12-07: the map stays behind login.)
 - TOR v2 also leaves open what "measurement result" on a map pin means (clause 1.2.2) and what the AI should read from a photo (1.3.3); see `docs/tor.md` §4.
 - LINE binding was decided for the trial on 2026-11-25 (not a final TOR answer): LINE binds to a web user (`users.line_user_id`), photos go to the location that user chose in LIFF (`users.line_location_id`), new LIFF registrants have no team until an admin assigns one, owner and admin can unlink.
 - Write code comments, `console.*` output and thrown `Error` messages in English.
