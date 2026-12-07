@@ -103,7 +103,7 @@ CREATE TYPE image_status AS ENUM ('received', 'processing', 'processed', 'delete
 CREATE TABLE images (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     location_id     UUID NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
-    line_user_id    VARCHAR(255) NOT NULL,      -- เก็บซ้ำไว้ ณ เวลาที่ส่ง เพื่อ audit แม้ location เปลี่ยนการผูกบัญชีในอนาคต
+    line_user_id    VARCHAR(255),               -- NULL เมื่อ admin อัปโหลดจากเว็บ · เก็บซ้ำไว้ ณ เวลาที่ส่ง เพื่อ audit แม้ location เปลี่ยนการผูกบัญชีในอนาคต
     user_id         UUID REFERENCES users(id) ON DELETE SET NULL, -- web account the photo belongs to, if the sender has one
     line_message_id VARCHAR(255) UNIQUE,        -- message id จาก LINE webhook ป้องกันบันทึกซ้ำ
     file_path       VARCHAR(500),               -- NULL หลังจากไฟล์ถูกลบตาม retention policy

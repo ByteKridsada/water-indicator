@@ -919,3 +919,41 @@ test('a failing LINE push does not change the stored result', async (t) => {
   }
   assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [row.id])).status, 'processed');
 });
+
+test('admin uploads a photo for interpretation without LINE', async (t) => {
+  t.after(() => setInterpreter(null));
+  resetBot();
+  const s = await setupLinked('web-upload');
+  const member = await loginMember(s);
+  const url = `/api/v1/locations/${s.locationId}/images`;
+  const upload = (token, bytes = PNG_BYTES, name = 'strip.png') => {
+    const form = new FormData();
+    form.append('image', new Blob([bytes], { type: 'image/png' }), name);
+    return fetch(`${base}${url}`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: form });
+  };
+
+  setInterpreter(null);
+  assert.equal((await upload(s.admin)).status, 409); // no AI configured: nothing would process it
+  setInterpreter(fakeStrip({ is_test_strip: true, brand_guess: null, readings: [{ parameter: 'pH', value: 7, value_text: '7', unit: null, confidence: 0.9 }], notes: '' }));
+
+  assert.equal((await upload(null)).status, 401);
+  assert.equal((await upload(member)).status, 403); // members cannot, even in their own team
+  assert.equal((await upload(s.admin, Buffer.from('not an image at all'))).status, 400);
+  const missing = await fetch(`${base}/api/v1/locations/${crypto.randomUUID()}/images`, { method: 'POST', headers: { authorization: `Bearer ${s.admin}` }, body: (() => { const f = new FormData(); f.append('image', new Blob([PNG_BYTES]), 'a.png'); return f; })() });
+  assert.equal(missing.status, 404);
+
+  const res = await upload(s.admin);
+  assert.equal(res.status, 201);
+  const { id, status } = (await res.json()).data;
+  assert.equal(status, 'received');
+  const row = await one(`SELECT user_id, line_user_id, file_path, location_id FROM images WHERE id = $1`, [id]);
+  assert.equal(row.line_user_id, null);
+  assert.equal(row.location_id, s.locationId);
+  assert.match(row.file_path, /^admin-uploads\//);
+  assert.ok(!row.file_path.includes('strip.png')); // the client filename is never used
+
+  assert.equal(await interpretation.processImage(id), 'processed');
+  assert.equal(bot.pushes.length, 0); // no LINE sender, nobody to notify
+  const item = (await call(url, { token: member })).data.data.find((i) => i.id === id);
+  assert.equal(item.ai_result.status, 'success');
+});

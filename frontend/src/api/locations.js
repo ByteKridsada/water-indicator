@@ -75,3 +75,13 @@ export async function deleteLineImage(imageId) {
   const { data } = await apiClient.delete(`/images/${imageId}`);
   return data.data;
 }
+
+// Admin only: upload a photo on the web to be interpreted by AI, same as one sent through LINE.
+export async function uploadInterpretationImage(locationId, file) {
+  const form = new FormData();
+  form.append('image', file);
+  const { data } = await apiClient.post(`/locations/${locationId}/images`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data.data;
+}

@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   deleteLineImage,
   fetchLocationPhotoUrl,
   listLocationImages,
   retryImageInterpretation,
+  uploadInterpretationImage,
 } from '../api/locations.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDateTime, timeAgo } from '../lib/format.js';
 import { AiResultDialog } from './AiResultDialog.jsx';
+import { IconUpload } from './icons.jsx';
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 // Pick the pill from images.status first: after a retry the image is "received" while its
 // latest ai_result is still the old failed one. ai_result only decides once it is processed.
@@ -109,7 +114,7 @@ function Photo({ image, aiEnabled, onRetried, onDeleted }) {
       <button type="button" className="photo-tile__open" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <span className="photo-tile__frame">
           {src ? (
-            <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
+            <img src={src} alt={`รูปสำหรับแปลผล เมื่อ ${formatDateTime(image.received_at)}`} />
           ) : (
             <span className="photo-tile__placeholder">
               {status === 'deleted' ? 'รูปถูกลบแล้ว' : failed ? 'โหลดรูปไม่สำเร็จ' : 'กำลังโหลด...'}
@@ -158,6 +163,11 @@ export function LineImagesCard({ locationId }) {
   const [images, setImages] = useState([]);
   const [total, setTotal] = useState(0);
   const [aiEnabled, setAiEnabled] = useState(true);
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const inputRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -196,6 +206,35 @@ export function LineImagesCard({ locationId }) {
   }, [hasPending, locationId]);
 
   // the retry route already flipped the row to "received"; mirror it so polling starts at once
+  // Admin picks a photo: upload it, then reload the list so the new tile appears and polling starts
+  async function handleFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow picking the same file again
+    if (!file) return;
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setUploadError('รองรับเฉพาะไฟล์ JPG, PNG และ WebP');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setUploadError('ไฟล์ใหญ่เกิน 5 MB');
+      return;
+    }
+    setUploading(true);
+    setUploadError('');
+    try {
+      await uploadInterpretationImage(locationId, file);
+      const body = await listLocationImages(locationId);
+      setImages(body.data ?? []);
+      setTotal(body.meta?.total ?? 0);
+      setAiEnabled(body.meta?.ai_enabled ?? true);
+      setError('');
+    } catch (err) {
+      setUploadError(err.message || 'อัปโหลดรูปไม่สำเร็จ');
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function markDeleted(id) {
     setImages((list) => list.map((image) => (image.id === id ? { ...image, status: 'deleted', file_url: null } : image)));
   }
@@ -208,12 +247,41 @@ export function LineImagesCard({ locationId }) {
     <section className="card" aria-labelledby="line-images-title">
       <div>
         <h2 className="card-title" id="line-images-title">
-          รูปที่ส่งผ่าน LINE
+          รูปสำหรับแปลผล
         </h2>
         <p className="hint" style={{ marginTop: 4 }}>
-          รูปที่สมาชิกส่งเข้ามาทาง LINE สำหรับจุดนี้ {aiEnabled ? 'ระบบส่งรูปให้ AI อ่านค่าอัตโนมัติ' : 'ขณะนี้ยังไม่ได้เปิดใช้การแปลผลด้วย AI'} รูปที่แปลผลสำเร็จจะถูกลบอัตโนมัติหลัง 24 ชม. แต่ผลแปลยังเก็บไว้
+          รูปที่สมาชิกส่งเข้ามาทาง LINE หรือที่ผู้ดูแลระบบอัปโหลดสำหรับจุดนี้ {aiEnabled ? 'ระบบส่งรูปให้ AI อ่านค่าอัตโนมัติ' : 'ขณะนี้ยังไม่ได้เปิดใช้การแปลผลด้วย AI'} รูปที่แปลผลสำเร็จจะถูกลบอัตโนมัติหลัง 24 ชม. แต่ผลแปลยังเก็บไว้
         </p>
       </div>
+      {isAdmin && (
+        <div className="line-images__upload">
+          <input
+            ref={inputRef}
+            type="file"
+            accept={IMAGE_TYPES.join(',')}
+            onChange={handleFile}
+            hidden
+            aria-label="เลือกรูปเพื่อแปลผลด้วย AI"
+          />
+          <button
+            type="button"
+            className="btn btn--outline btn--small"
+            onClick={() => inputRef.current?.click()}
+            disabled={uploading || !aiEnabled}
+          >
+            <IconUpload size={16} />
+            {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดรูปเพื่อแปลผล'}
+          </button>
+          <p className="hint">
+            {aiEnabled ? 'JPG, PNG หรือ WebP ขนาดไม่เกิน 5 MB ไม่ต้องส่งผ่าน LINE' : 'ยังไม่ได้เปิดใช้การแปลผลด้วย AI'}
+          </p>
+          {uploadError && (
+            <p className="form-error" role="alert">
+              {uploadError}
+            </p>
+          )}
+        </div>
+      )}
       {loading ? (
         <p className="hint">กำลังโหลด...</p>
       ) : error ? (
@@ -221,7 +289,7 @@ export function LineImagesCard({ locationId }) {
           {error}
         </p>
       ) : images.length === 0 ? (
-        <p className="hint">ยังไม่มีรูปที่ส่งผ่าน LINE</p>
+        <p className="hint">ยังไม่มีรูปสำหรับแปลผล</p>
       ) : (
         <>
           <ul className="photo-grid">

@@ -6,8 +6,9 @@ import { assertCanEditLocation } from '../lib/authz.js';
 import { resolveUpload } from '../lib/uploads.js';
 import { enqueueImage } from '../lib/interpretation.js';
 import { getInterpreter } from '../lib/ai/index.js';
-import { removeUpload } from '../lib/uploads.js';
+import { dayFolder, removeUpload, storeImage } from '../lib/uploads.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { uploadImage } from '../middleware/upload.js';
 
 // mounted at /api/v1/locations/:locationId/images
 export const locationImages = Router({ mergeParams: true });
@@ -80,6 +81,36 @@ locationImages.get('/', async (req, res, next) => {
       // ai_enabled lets the UI stop waiting for results when AI_PROVIDER=none
       meta: { page, limit, total: total.n, ai_enabled: getInterpreter() !== null }
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin uploads a photo on the web to be interpreted, without going through LINE.
+locationImages.post('/', requireAdmin, uploadImage, async (req, res, next) => {
+  try {
+    const location = await one(`SELECT id FROM locations WHERE id = $1`, [req.params.locationId]);
+    if (!location) throw notFound('ไม่พบจุดตรวจวัดนี้');
+    // Without a provider nothing would ever pick the photo up, so refuse instead of storing it
+    if (!getInterpreter()) {
+      throw new AppError(409, 'AI_DISABLED', 'ยังไม่ได้เปิดใช้การแปลผลด้วย AI');
+    }
+    // storeImage checks the magic bytes and names the file itself
+    const stored = await storeImage(req.file, 'admin-uploads', req.user.id, dayFolder());
+    let row;
+    try {
+      row = await one(
+        `INSERT INTO images (location_id, user_id, file_path, status, expires_at)
+         VALUES ($1, $2, $3, 'received', now() + interval '24 hours')
+         RETURNING id, status, received_at`,
+        [location.id, req.user.id, stored.relative]
+      );
+    } catch (err) {
+      await removeUpload(stored.relative).catch(() => {});
+      throw err;
+    }
+    enqueueImage(row.id);
+    res.status(201).json({ data: { id: row.id, status: row.status, received_at: row.received_at } });
   } catch (err) {
     next(err);
   }

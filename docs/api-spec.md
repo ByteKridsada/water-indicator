@@ -243,6 +243,7 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 | GET | `/locations/:id/images` | `canEditLocation` | รายการ record ภาพ (ไม่รวม `status='deleted'`), `?page=&limit=` · ไม่ส่ง `line_user_id` ออก ส่ง `uploaded_by` (ชื่อ-นามสกุล) แทน |
 | GET | `/images/:id/file` | `canEditLocation` | ไฟล์ต้นฉบับ — **410 Gone** ถ้าถูกลบตาม retention แล้ว |
 | GET | `/images/:id/ai-result` | authenticated | **ยังไม่ implement** — ใช้ฟิลด์ `ai_result` ในรายการด้านบนแทนไปก่อน |
+| POST | `/locations/:locationId/images` | **admin เท่านั้น** | อัปโหลดรูปจากเว็บเพื่อแปลผลด้วย AI (multipart ฟิลด์ `image`, JPG/PNG/WebP ไม่เกิน 5 MB) เก็บที่ `admin-uploads/<users.id>/<YYYY-MM-DD>/` ตั้ง `images.line_user_id = NULL` (ไม่มีผู้ส่งทาง LINE จึงไม่มี push แจ้งผล) -> 201 `{ data: { id, status: 'received', received_at } }` · 400 ไฟล์ไม่ใช่รูป · 403 ไม่ใช่ admin · 404 ไม่พบจุด · 409 `AI_DISABLED` ถ้า `AI_PROVIDER=none` |
 | DELETE | `/images/:id` | **admin เท่านั้น** | ลบไฟล์รูปต้นฉบับ ตั้ง `status='deleted'`, `file_path=NULL` **เก็บแถวและ `ai_image_results` ไว้** -> 200 `{ data: { id, status: 'deleted' } }` · 404 ไม่พบ · 409 `IMAGE_BUSY` ถ้ากำลังแปลผล · 410 ถ้าลบไปแล้ว · รูป `deleted` ยังอยู่ในรายการ (`file_url: null`) เพื่อให้เห็นผลแปล |
 | POST | `/images/:id/retry` | `canEditLocation` | สั่งแปลผลใหม่ (เฉพาะ `status='failed'`) -> 200 `{ data: { id, status: 'received' } }` · 404 ไม่พบ · 409 `NOT_RETRYABLE` ถ้าสถานะอื่น · 410 `GONE` ถ้าไฟล์ถูกลบแล้ว |
 

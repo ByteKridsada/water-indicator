@@ -63,7 +63,7 @@ export function AiResultDialog({ image, src, status, aiEnabled, pill, uploader, 
         <div className="ai-result__columns">
           <div className="ai-result__photo">
             {src ? (
-              <img src={src} alt={`รูปที่ส่งผ่าน LINE เมื่อ ${formatDateTime(image.received_at)}`} />
+              <img src={src} alt={`รูปสำหรับแปลผล เมื่อ ${formatDateTime(image.received_at)}`} />
             ) : (
               <span className="photo-tile__placeholder">
                 {status === 'deleted' ? 'รูปต้นฉบับถูกลบแล้ว' : 'ยังไม่มีรูปให้แสดง'}

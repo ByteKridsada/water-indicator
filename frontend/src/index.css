@@ -1937,3 +1937,11 @@ fieldset {
   display: flex;
   gap: 10px;
 }
+
+/* admin upload row inside the photo card */
+.line-images__upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
