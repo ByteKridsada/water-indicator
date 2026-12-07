@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { many, one } from '../db.js';
@@ -258,6 +256,11 @@ router.patch('/:id', async (req, res, next) => {
 // admin only — ON DELETE CASCADE wipes out every image and indicator_reading for this location
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
+    // LINE photos live under <member>/<day>/, not under the location, so read their paths before the cascade
+    const photos = await many(
+      `SELECT file_path FROM images WHERE location_id = $1 AND file_path IS NOT NULL`,
+      [req.params.id]
+    );
     const deleted = await one(
       `DELETE FROM locations WHERE id = $1 RETURNING id, avatar_image_path`,
       [req.params.id]
@@ -265,11 +268,13 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     if (!deleted) throw notFound('ไม่พบจุดตรวจวัดนี้');
 
     await removeUpload(deleted.avatar_image_path);
-    // The images rows cascaded away; also remove the LINE photo files for this location
-    try {
-      await fs.rm(resolveUpload(path.join('line-images', deleted.id)), { recursive: true, force: true });
-    } catch (err) {
-      console.error(`Could not remove LINE photos for deleted location ${deleted.id}: ${err.message}`);
+    // The images rows cascaded away; also remove their files
+    for (const { file_path: filePath } of photos) {
+      try {
+        await removeUpload(filePath);
+      } catch (err) {
+        console.error(`Could not remove LINE photo ${filePath} of deleted location ${deleted.id}: ${err.message}`);
+      }
     }
     res.status(204).end();
   } catch (err) {

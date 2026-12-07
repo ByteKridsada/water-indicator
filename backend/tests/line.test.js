@@ -74,6 +74,7 @@ test('verifySignature rejects a body that differs by one whitespace character', 
 });
 
 // ---------- account linking ----------
+const { dayFolder } = await import('../src/lib/uploads.js');
 const { AppError } = await import('../src/lib/errors.js');
 line.setLineApi({
   verifyIdToken: async (t) => {
@@ -374,12 +375,18 @@ async function setupLinked(tag, { team = true, select = true } = {}) {
   return { admin, user, teamId, locationId, locationName, lineUserId };
 }
 const imageRows = () => many(`SELECT * FROM images`);
+// Names of the photo files of a location that still exist on disk (found through the images rows)
 const filesIn = async (locationId) => {
-  try {
-    return await fsp.readdir(nodePath.join(config.uploadDir, 'line-images', locationId));
-  } catch {
-    return [];
+  const names = [];
+  for (const { file_path: filePath } of await many(`SELECT file_path FROM images WHERE location_id = $1 AND file_path IS NOT NULL`, [locationId])) {
+    try {
+      await fsp.access(nodePath.join(config.uploadDir, filePath));
+      names.push(nodePath.basename(filePath));
+    } catch {
+      // already gone
+    }
   }
+  return names;
 };
 const allReplyText = () => bot.replies.map((r) => r.texts.join('\n')).join('\n');
 const silenceErrors = (t) => t.mock.method(console, 'error', () => {});
@@ -456,7 +463,8 @@ test('bot: happy path stores the file and the row', async () => {
   const files = await filesIn(s.locationId);
   assert.equal(files.length, 1);
   assert.match(files[0], UUID_PNG);
-  assert.equal(row.file_path, nodePath.join('line-images', s.locationId, files[0]));
+  // TOR 1.3.2: line-images/<member id>/<Thai date>/<uuid>.png
+  assert.equal(row.file_path, nodePath.join('line-images', s.user.id, dayFolder(new Date(row.received_at)), files[0]));
   assert.ok(allReplyText().includes(`บันทึกรูปที่จุด ${s.locationName} แล้ว`));
 });
 
@@ -642,10 +650,11 @@ test('deleting a location removes its LINE photo directory', async () => {
   const r = await postImageEvent(s.lineUserId);
   assert.ok(r.row);
   assert.equal((await filesIn(s.locationId)).length, 1);
+  const photoPath = nodePath.join(config.uploadDir, (await many(`SELECT file_path FROM images WHERE location_id = $1`, [s.locationId]))[0].file_path);
+  await fsp.access(photoPath);
   const del = await call(`/api/v1/locations/${s.locationId}`, { token: s.admin, method: 'DELETE' });
   assert.equal(del.status, 204);
-  assert.deepEqual(await filesIn(s.locationId), []);
-  await assert.rejects(fsp.stat(nodePath.join(config.uploadDir, 'line-images', s.locationId)));
+  await assert.rejects(fsp.access(photoPath));
   assert.equal((await imageRows()).filter((i) => i.location_id === s.locationId).length, 0);
 });
 
@@ -827,4 +836,22 @@ test('admin deletes a photo: file removed, row and AI results kept; others are r
 
   const list = (await call(`/api/v1/locations/${s.locationId}/images`, { token: member })).data.data;
   assert.equal(list.find((i) => i.id === row.id).ai_result.status, 'success');
+});
+
+test('dayFolder uses Thai time, so late-evening UTC lands on the next day', async () => {
+  assert.equal(dayFolder(new Date('2026-12-06T16:59:00Z')), '2026-12-06'); // 23:59 in Bangkok
+  assert.equal(dayFolder(new Date('2026-12-06T17:00:00Z')), '2026-12-07'); // 00:00 in Bangkok
+});
+
+test('photos of different members and days go to separate folders', async () => {
+  resetBot();
+  const a = await setupLinked('folders-a');
+  const b = await setupLinked('folders-b');
+  const pa = await postImageEvent(a.lineUserId);
+  const pb = await postImageEvent(b.lineUserId);
+  const dirA = nodePath.dirname(pa.row.file_path);
+  const dirB = nodePath.dirname(pb.row.file_path);
+  assert.notEqual(dirA, dirB);
+  assert.ok(dirA.startsWith(nodePath.join('line-images', a.user.id) + nodePath.sep));
+  assert.ok(dirB.startsWith(nodePath.join('line-images', b.user.id) + nodePath.sep));
 });

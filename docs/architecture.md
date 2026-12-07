@@ -95,6 +95,8 @@ users ──o{ locations       (audit เท่านั้น: created_by_user_
 
 ## 5. Data Retention
 
+- ไฟล์รูปจาก LINE เก็บที่ `line-images/<users.id>/<YYYY-MM-DD>/<uuid>.<ext>` (TOR 1.3.2 แยกรายผู้ใช้และรายวัน วันที่ตามเวลาไทย) ชื่อไฟล์เป็น UUID เสมอ
+
 - ไฟล์รูปต้นฉบับ (`images.file_path`) ถูกลบ **24 ชั่วโมงหลังแปลผลสำเร็จ** (ตั้ง `expires_at = now() + 24h` ตอนเปลี่ยนเป็น `processed`) โดย job ใน `backend/src/lib/retention.js` ที่รันตอน API เริ่มและทุก 1 ชั่วโมง (`setInterval`) ลบเฉพาะ `status='processed'` รูปที่ยังรอคิวหรือ `failed` ไม่ถูกลบเพื่อให้แปลผลใหม่ได้ ลบไฟล์แล้วตั้ง `status='deleted'`, `file_path=NULL`, `deleted_at=now()`
 - ผลการแปลผล **ไม่ถูกลบ** เฟส 1 เก็บผลใน `ai_image_results` เท่านั้น และ **ยังไม่เขียน `indicator_readings`** (ยังไม่ขึ้นแผนที่/กราฟ) เมื่อเขียนแล้วค่าใน `indicator_readings` จะไม่ถูกลบเช่นกัน
 

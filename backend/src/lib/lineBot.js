@@ -2,7 +2,7 @@ import { one } from '../db.js';
 import { config } from '../config.js';
 import { canEditLocation } from './authz.js';
 import { detectImageType } from '../middleware/upload.js';
-import { removeUpload, storeImage } from './uploads.js';
+import { dayFolder, removeUpload, storeImage } from './uploads.js';
 import { downloadContent, liffUrl, replyMessage } from './line.js';
 import { getInterpreter } from './ai/index.js';
 import { enqueueImage } from './interpretation.js';
@@ -74,7 +74,8 @@ async function handleImage(event, userId) {
       throw new Error('downloaded content is missing or over the upload limit');
     }
     detectImageType(buffer);
-    stored = await storeImage({ buffer }, 'line-images', location.id);
+    // TOR 1.3.2: one folder per member, then one per day (Thai time)
+    stored = await storeImage({ buffer }, 'line-images', user.id, dayFolder());
     const inserted = await one(
       `INSERT INTO images (location_id, line_user_id, user_id, line_message_id, file_path, status, expires_at)
        VALUES ($1, $2, $3, $4, $5, 'received', now() + interval '24 hours')
