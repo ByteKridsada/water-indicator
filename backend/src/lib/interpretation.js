@@ -8,19 +8,16 @@ import { detectImageType } from '../middleware/upload.js';
 import { notifySender } from './lineNotify.js';
 
 // In-memory FIFO with a single consumer, so the AI provider sees one request at a time.
-// Nothing is lost on restart: rows stay in `images` and the sweep re-enqueues them.
+// A failed call is never retried automatically: the image ends as `failed` and an admin
+// requests a new interpretation (POST /images/:id/retry). Only crash recovery re-enqueues:
+// rows that were never interpreted stay `received` and the sweep picks them up.
 const queue = [];
 const queued = new Set();
 let consumer = null; // promise of the running consumer loop, or null when idle
 let started = false;
 let sweepTimer = null;
 let startGeneration = 0; // bumped by start and stop so a stale startup chain can be ignored
-let rateLimited = false; // set by processImage when it defers because of a 429
 let lastCallEnd = 0; // when the previous image finished, so the minimum gap holds even after the queue ran dry
-// Unexpected DB/filesystem failures per image. Past the cap the image is marked failed instead of
-// being re-sent to the provider on every sweep forever.
-const MAX_UNEXPECTED_FAILURES = 3;
-const unexpectedFailures = new Map();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -69,10 +66,8 @@ export async function processImage(imageId) {
       ({ text } = await interpreter.interpret({ buffer, mimeType: detectImageType(buffer).mime }));
     } catch (err) {
       if (err instanceof AiRateLimitError) {
-        rateLimited = true;
-        console.warn(`AI rate limit hit on image ${imageId}, pausing until the next sweep: ${err.message}`);
-        await setStatus(imageId, 'received');
-        return 'deferred';
+        console.warn(`AI rate limit hit on image ${imageId}: ${err.message}`);
+        return await fail(imageId, interpreter, { error: 'rate_limited', detail: err.message });
       }
       // The client only ever sees the code; the provider's own text stays in raw_response.detail
       return await fail(imageId, interpreter, { error: 'provider_error', detail: err.message });
@@ -94,22 +89,14 @@ export async function processImage(imageId) {
       `UPDATE images SET status = 'processed', expires_at = now() + interval '24 hours' WHERE id = $1`,
       [imageId]
     );
-    unexpectedFailures.delete(imageId);
     await notifySender(imageId, { status, readings: output.readings });
     return 'processed';
   } catch (err) {
-    // Unexpected DB or filesystem failure: hand the row back so the sweep retries it
-    const attempts = (unexpectedFailures.get(imageId) ?? 0) + 1;
-    console.error(`Interpretation of image ${imageId} failed unexpectedly (attempt ${attempts}):`, err.message);
-    if (attempts >= MAX_UNEXPECTED_FAILURES) {
-      unexpectedFailures.delete(imageId);
-      await setStatus(imageId, 'failed').catch(() => {});
-      await notifySender(imageId, { status: 'failed', reason: 'provider_error' });
-      return 'failed';
-    }
-    unexpectedFailures.set(imageId, attempts);
-    await setStatus(imageId, 'received').catch(() => {});
-    return 'deferred';
+    // Unexpected DB or filesystem failure: no automatic retry, the admin re-requests
+    console.error(`Interpretation of image ${imageId} failed unexpectedly:`, err.message);
+    await setStatus(imageId, 'failed').catch(() => {});
+    await notifySender(imageId, { status: 'failed', reason: 'provider_error' }).catch(() => {});
+    return 'failed';
   }
 }
 
@@ -117,17 +104,10 @@ async function consume() {
   while (queue.length > 0) {
     const id = queue.shift();
     queued.delete(id);
-    rateLimited = false;
     const wait = config.ai.minIntervalMs - (Date.now() - lastCallEnd);
     if (wait > 0) await sleep(wait);
     try {
-      if ((await processImage(id)) === 'deferred' && rateLimited) {
-        // Stop hammering a limited provider: drop the backlog, the next sweep re-enqueues it
-        queue.length = 0;
-        queued.clear();
-        rateLimited = false;
-        return;
-      }
+      await processImage(id);
     } catch (err) {
       console.error(`Interpretation worker error for image ${id}:`, err.message);
     } finally {
@@ -196,6 +176,5 @@ export function stopInterpretationWorker() {
   sweepTimer = null;
   queue.length = 0;
   queued.clear();
-  unexpectedFailures.clear();
   lastCallEnd = 0;
 }

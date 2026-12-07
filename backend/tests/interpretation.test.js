@@ -105,15 +105,26 @@ test('file missing -> failed with file_missing', async () => {
   assert.equal(await readingCount(), before);
 });
 
-test('rate limited -> back to received', async () => {
-  setInterpreter({ provider: 'fake', model: 'm1', interpret: async () => { throw new AiRateLimitError(); } });
-  const before = await readingCount();
-  const id = await makeImage();
-  assert.equal(await worker.processImage(id), 'deferred');
-  const s = await state(id);
-  assert.equal(s.img, 'received');
-  assert.equal(s.results.length, 0);
-  assert.equal(await readingCount(), before);
+test('rate limited -> failed with reason rate_limited, no retry', async () => {
+  let calls = 0;
+  setInterpreter({ provider: 'fake', model: 'm1', interpret: async () => { calls++; throw new AiRateLimitError('quota'); } });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const before = await readingCount();
+    const id = await makeImage();
+    assert.equal(await worker.processImage(id), 'failed');
+    const s = await state(id);
+    assert.equal(s.img, 'failed');
+    assert.equal(s.results.length, 1);
+    assert.equal(s.results[0].status, 'failed');
+    assert.equal(JSON.parse(JSON.stringify(s.results[0].raw_response)).error, 'rate_limited');
+    assert.equal(await worker.processImage(id), 'skipped');
+    assert.equal(calls, 1);
+    assert.equal(await readingCount(), before);
+  } finally {
+    console.warn = warn;
+  }
 });
 
 test('interpreter error -> failed with provider_error code, raw text kept as detail', async () => {
@@ -254,7 +265,7 @@ test('queue processes serially', async () => {
   }
 });
 
-test('rate limit stops the loop, clears the queue and leaves images received', async () => {
+test('a failure in the queue does not stop the others and nothing is retried by the sweep', async () => {
   let calls = 0;
   setInterpreter({
     provider: 'fake',
@@ -269,24 +280,22 @@ test('rate limit stops the loop, clears the queue and leaves images received', a
   config.ai.sweepIntervalMs = 60_000;
   const log = console.log;
   const warn = console.warn;
-  const warnings = [];
   console.log = () => {};
-  console.warn = (...args) => warnings.push(args.join(' '));
+  console.warn = () => {};
   try {
     await query(`UPDATE images SET status='failed' WHERE status='received'`);
     const ids = [await makeImage(), await makeImage(), await makeImage()];
     worker.startInterpretationWorker();
-    // the startup sweep enqueues the 3 received images
-    for (let i = 0; i < 200 && calls === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 200 && calls < 3; i++) await new Promise((r) => setTimeout(r, 5));
     await worker.drainQueue();
-    assert.equal(calls, 1);
-    for (const id of ids) {
-      const s = await state(id);
-      assert.equal(s.img, 'received');
-      assert.equal(s.results.length, 0);
-    }
-    assert.equal(warnings.length, 1);
-    assert.match(warnings[0], new RegExp(String(ids[0])));
+    assert.equal(calls, 3);
+    for (const id of ids) assert.equal((await state(id)).img, 'failed');
+    // failed rows are not picked up again by the sweep
+    worker.stopInterpretationWorker();
+    worker.startInterpretationWorker();
+    await new Promise((r) => setTimeout(r, 50));
+    await worker.drainQueue();
+    assert.equal(calls, 3);
   } finally {
     console.log = log;
     console.warn = warn;
@@ -372,7 +381,7 @@ test('startup reset failure still starts the worker', async () => {
   }
 });
 
-test('repeated unexpected failures end in failed instead of retrying forever', async () => {
+test('an unexpected failure ends in failed immediately', async () => {
   const err = console.error;
   console.error = () => {};
   // a provider whose metadata blows up after the call, so the failure happens outside the provider try block
@@ -385,9 +394,6 @@ test('repeated unexpected failures end in failed instead of retrying forever', a
   });
   try {
     const id = await makeImage();
-    assert.equal(await worker.processImage(id), 'deferred');
-    assert.equal((await state(id)).img, 'received');
-    assert.equal(await worker.processImage(id), 'deferred');
     assert.equal(await worker.processImage(id), 'failed');
     assert.equal((await state(id)).img, 'failed');
   } finally {

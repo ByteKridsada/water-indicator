@@ -19,7 +19,7 @@ const listQuery = z.object({
 });
 
 // Failure reasons the client may see; anything else (older rows hold raw provider text) is reported generically
-const KNOWN_REASONS = new Set(['not_a_strip', 'file_missing', 'invalid_output', 'provider_error']);
+const KNOWN_REASONS = new Set(['not_a_strip', 'file_missing', 'invalid_output', 'provider_error', 'rate_limited']);
 
 // Shapes the latest ai_image_results row; raw_response itself is never exposed
 function toAiResult(r) {

@@ -5,8 +5,9 @@ const FAILURE_TEXT = {
   not_a_strip: (loc) => `ไม่พบแถบวัดในรูปที่ส่งมาจุด ${loc} กรุณาถ่ายให้เห็นแถบทดสอบชัดเจนแล้วส่งใหม่`,
   file_missing: (loc) => `ไม่พบไฟล์รูปที่ส่งมาจุด ${loc} กรุณาส่งรูปใหม่อีกครั้ง`
 };
+// The system never retries on its own: an admin re-requests, or the sender sends a new photo
 const GENERIC_FAILURE = (loc) =>
-  `แปลผลรูปที่จุด ${loc} ไม่สำเร็จ ลองสั่งแปลผลใหม่ที่หน้าเว็บ หรือส่งรูปใหม่อีกครั้ง`;
+  `แปลผลรูปที่จุด ${loc} ไม่สำเร็จ ระบบจะไม่ลองใหม่เอง กรุณาแจ้งผู้ดูแลระบบให้สั่งแปลผลใหม่ หรือส่งรูปใหม่อีกครั้ง`;
 
 function readingLine(r) {
   return `• ${r.parameter}: ${r.value_text}${r.unit ? ` ${r.unit}` : ''}`;
