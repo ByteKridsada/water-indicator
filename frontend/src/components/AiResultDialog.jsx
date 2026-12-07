@@ -46,7 +46,7 @@ export function AiResultDialog({
   const readings = hasReadings ? aiResult.readings : [];
   const pendingStatus = status === 'received' || status === 'processing';
   const waiting = aiEnabled && pendingStatus;
-  const canRetry = status === 'failed';
+  const canRetry = status === 'failed' && canViewResponse; // canViewResponse is the admin flag
   const hasActions = canRetry || canViewResponse || canDelete;
   const titleId = `ai-result-title-${image.id}`;
 

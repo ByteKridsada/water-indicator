@@ -193,14 +193,13 @@ images.delete('/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
-images.post('/:id/retry', async (req, res, next) => {
+// Admin only: failures are never retried automatically, so a person decides when to spend another AI call
+images.post('/:id/retry', requireAdmin, async (req, res, next) => {
   try {
     const row = await one(`SELECT id, location_id, file_path, status FROM images WHERE id = $1`, [
       req.params.id
     ]);
     if (!row) throw notFound('ไม่พบรูปนี้');
-    const location = await one(`SELECT * FROM locations WHERE id = $1`, [row.location_id]);
-    assertCanEditLocation(req.user, location);
     if (row.status !== 'failed') {
       throw new AppError(409, 'NOT_RETRYABLE', 'รูปนี้ไม่อยู่ในสถานะที่แปลผลใหม่ได้');
     }

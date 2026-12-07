@@ -784,27 +784,28 @@ test('retry: failed -> received, 409 for processed, 410 when file gone, 403 outs
   const failedId = await mk('failed');
   const outsider = await mkUser('retry-outsider@example.org');
   assert.equal((await retry(failedId, outsider.token)).status, 403);
+  assert.equal((await retry(failedId)).status, 403); // a team member is refused too
   assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [failedId])).status, 'failed');
   assert.equal((await call(`/api/v1/images/${failedId}/retry`, { method: 'POST' })).status, 401);
 
-  const ok = await retry(failedId);
+  const ok = await retry(failedId, s.admin);
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.data.data, { id: failedId, status: 'received' });
   assert.equal((await one(`SELECT status FROM images WHERE id = $1`, [failedId])).status, 'received');
 
-  const again = await retry(failedId);
+  const again = await retry(failedId, s.admin);
   assert.equal(again.status, 409);
   assert.equal(again.data.error.code, 'NOT_RETRYABLE');
   assert.equal(again.data.error.message, 'รูปนี้ไม่อยู่ในสถานะที่แปลผลใหม่ได้');
-  assert.equal((await retry(await mk('processed'))).status, 409);
+  assert.equal((await retry(await mk('processed'), s.admin)).status, 409);
 
   const goneId = await mk('failed');
   await one(`UPDATE images SET file_path = NULL WHERE id = $1 RETURNING id`, [goneId]);
-  const gone = await retry(goneId);
+  const gone = await retry(goneId, s.admin);
   assert.equal(gone.status, 410);
   assert.equal(gone.data.error.code, 'GONE');
 
-  assert.equal((await retry(crypto.randomUUID())).status, 404);
+  assert.equal((await retry(crypto.randomUUID(), s.admin)).status, 404);
   assert.equal((await retry(failedId, s.admin)).status, 409);
 });
 
