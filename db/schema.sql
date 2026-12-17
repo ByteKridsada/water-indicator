@@ -95,6 +95,22 @@ CREATE TABLE indicator_types (
 );
 
 -- ------------------------------------------------------------
+-- strip_brands: ยี่ห้อแถบวัดพร้อมรูปแผ่นเทียบสี (แอดมินลงทะเบียน)
+-- ------------------------------------------------------------
+CREATE TABLE strip_brands (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name                VARCHAR(255) NOT NULL,
+    description         TEXT,
+    chart_image_path    TEXT,                  -- relative path under UPLOAD_DIR; NULL until a chart is uploaded
+    created_by_user_id  UUID REFERENCES users(id) ON DELETE SET NULL,   -- audit only
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ชื่อยี่ห้อซ้ำกันไม่ได้ (ไม่สนตัวพิมพ์เล็ก/ใหญ่)
+CREATE UNIQUE INDEX uq_strip_brands_name_lower ON strip_brands (lower(name));
+
+-- ------------------------------------------------------------
 -- images: รูปภาพที่รับเข้ามาผ่าน LINE OA ผูกกับ location
 -- การจับคู่ภาพเข้ากับ location ทำผ่าน users.line_user_id -> users.line_location_id
 -- ------------------------------------------------------------
@@ -175,6 +191,10 @@ CREATE TRIGGER set_updated_at_locations
     BEFORE UPDATE ON locations
     FOR EACH ROW EXECUTE FUNCTION trigger_set_updated_at();
 
+CREATE TRIGGER set_updated_at_strip_brands
+    BEFORE UPDATE ON strip_brands
+    FOR EACH ROW EXECUTE FUNCTION trigger_set_updated_at();
+
 -- ============================================================
 -- ER Diagram (Mermaid) — ดูภาพรวมความสัมพันธ์
 -- ============================================================
@@ -184,6 +204,7 @@ CREATE TRIGGER set_updated_at_locations
 --     USERS ||--o{ LOCATIONS : "audit: ผู้ลงทะเบียนล่าสุด (optional)"
 --     LOCATIONS ||--o{ IMAGES : "ส่งรูปเข้ามา"
 --     USERS ||--o{ IMAGES : "owner of the photo (optional)"
+--     USERS ||--o{ STRIP_BRANDS : "created_by"
 --     LOCATIONS ||--o{ INDICATOR_READINGS : "มีค่าตัวชี้วัด"
 --     IMAGES ||--o| AI_IMAGE_RESULTS : "ถูกแปลผลโดย AI"
 --     AI_IMAGE_RESULTS ||--o{ INDICATOR_READINGS : "สร้างค่า indicator"
