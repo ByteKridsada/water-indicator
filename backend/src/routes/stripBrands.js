@@ -10,7 +10,14 @@ const router = Router();
 
 const body = z.object({
   name: z.string().trim().min(1).max(255),
-  description: z.string().trim().max(2000).nullable().optional()
+  // a blank description is stored as NULL, not ''
+  description: z
+    .string()
+    .trim()
+    .max(2000)
+    .transform((v) => (v === '' ? null : v))
+    .nullable()
+    .optional()
 });
 
 const patchBody = body
@@ -46,7 +53,7 @@ router.get('/', async (_req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const input = body.parse(req.body);
-    // a duplicate name (case/space-insensitive unique index) raises 23505 -> 409 in errorHandler
+    // a duplicate name (case-insensitive unique index; zod .trim() already strips surrounding spaces) raises 23505 -> 409 in errorHandler
     const created = await one(
       `INSERT INTO strip_brands (name, description, created_by_user_id)
             VALUES ($1,$2,$3)
@@ -110,6 +117,12 @@ router.put('/:id/chart', uploadImage, async (req, res, next) => {
       `UPDATE strip_brands SET chart_image_path = $1 WHERE id = $2 RETURNING ${COLUMNS}`,
       [relative, existing.id]
     );
+    if (!updated) {
+      // the brand was deleted while the file was being stored: drop the orphaned file
+      await removeUpload(relative);
+      await removeEmptyFolders(relative);
+      throw notFound('ไม่พบยี่ห้อนี้');
+    }
 
     await removeUpload(existing.chart_image_path);
     await removeEmptyFolders(existing.chart_image_path);

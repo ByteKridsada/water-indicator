@@ -60,14 +60,14 @@ export function StripBrandDialog({ brand, onClose, onSaved }) {
     let saved = current;
     try {
       if (!saved) {
-        saved = await createStripBrand({ name: trimmedName, description: description.trim() });
+        saved = await createStripBrand({ name: trimmedName, description: description.trim() || null });
         // keep it: if the chart upload below fails, the dialog stays open in edit mode for this brand
         setCurrent(saved);
         onSaved(saved);
       } else {
         const changes = {};
         if (trimmedName !== saved.name) changes.name = trimmedName;
-        if (description.trim() !== (saved.description || '')) changes.description = description.trim();
+        if (description.trim() !== (saved.description || '')) changes.description = description.trim() || null;
         if (Object.keys(changes).length > 0) {
           saved = await updateStripBrand(saved.id, changes);
           setCurrent(saved);

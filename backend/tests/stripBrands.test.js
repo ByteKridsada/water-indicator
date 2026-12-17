@@ -259,3 +259,32 @@ test('unknown id -> 404', async () => {
   assert.equal(chart.status, 404);
   assert.equal((await putChart(id, adminToken)).status, 404);
 });
+
+test('blank description is stored as null', async () => {
+  const created = await call(API, {
+    token: adminToken,
+    method: 'POST',
+    body: { name: 'BlankDesc Brand', description: '   ' }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  assert.equal(created.data.data.description, null);
+
+  const withText = await call(`${API}/${created.data.data.id}`, {
+    token: adminToken,
+    method: 'PATCH',
+    body: { description: 'มีคำอธิบาย' }
+  });
+  assert.equal(withText.data.data.description, 'มีคำอธิบาย');
+  const cleared = await call(`${API}/${created.data.data.id}`, {
+    token: adminToken,
+    method: 'PATCH',
+    body: { description: '' }
+  });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.data));
+  assert.equal(cleared.data.data.description, null);
+});
+
+test('malformed id on PATCH -> 400', async () => {
+  const res = await call(`${API}/not-a-uuid`, { token: adminToken, method: 'PATCH', body: { name: 'Zed' } });
+  assert.equal(res.status, 400);
+});

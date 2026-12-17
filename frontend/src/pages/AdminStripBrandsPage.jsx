@@ -78,8 +78,11 @@ export function AdminStripBrandsPage() {
 
   // upsert, because the dialog reports each step (created, renamed, chart uploaded)
   function handleSaved(saved) {
+    // keep the list sorted by name like the server (ORDER BY lower(name))
     setBrands((prev) =>
-      prev.some((b) => b.id === saved.id) ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved]
+      (prev.some((b) => b.id === saved.id) ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved]).sort(
+        (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      )
     );
   }
 
@@ -112,7 +115,9 @@ export function AdminStripBrandsPage() {
       {loading ? (
         <p className="muted">กำลังโหลด...</p>
       ) : brands.length === 0 ? (
+        error ? null : (
         <div className="empty-state">ยังไม่มียี่ห้อแถบวัด เพิ่มยี่ห้อแรกพร้อมรูปแผ่นเทียบสี</div>
+        )
       ) : (
         <ul className="strip-brand-grid">
           {brands.map((b) => (
