@@ -200,6 +200,21 @@ Server กำหนด `created_by_user_id` จาก JWT เอง **ไม่�
 
 ---
 
+## 6.1 Strip Brands (แอดมิน)
+
+ทะเบียนยี่ห้อแถบทดสอบ พร้อมรูปแผ่นเทียบสี 1 รูปต่อยี่ห้อ · ทุก endpoint เป็นแอดมินเท่านั้น (member -> 403) · brand = `{ id, name, description, chart_image_url, created_at, updated_at }` (`chart_image_url` เป็น `null` ถ้ายังไม่มีรูป)
+
+| Method | Path | หมายเหตุ |
+|---|---|---|
+| GET | `/strip-brands` | เรียงตามชื่อ (ไม่สนตัวพิมพ์) |
+| POST | `/strip-brands` | `{ name, description? }` · ชื่อซ้ำ (ไม่สนตัวพิมพ์/ช่องว่างหัวท้าย) -> 409 · `created_by_user_id` เซิร์ฟเวอร์ตั้งเอง |
+| PATCH | `/strip-brands/:id` | `{ name?, description? }` อย่างน้อยหนึ่งฟิลด์ · ไม่พบ -> 404 |
+| DELETE | `/strip-brands/:id` | 204 · ลบไฟล์แผ่นเทียบสีด้วย |
+| PUT | `/strip-brands/:id/chart` | multipart ฟิลด์ `image` (JPG/PNG/WebP ตรวจ magic bytes) · แทนที่รูปเดิมและลบไฟล์เก่า |
+| GET | `/strip-brands/:id/chart` | ไฟล์รูป (ต้องแนบ token) · ยังไม่มีรูป -> 404 |
+
+---
+
 ## 7. Indicator Readings
 
 | Method | Path | สิทธิ์ | หมายเหตุ |

@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
 import { errorHandler } from './lib/errors.js';
-import { authenticate } from './middleware/auth.js';
+import { authenticate, requireAdmin } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
 import lineRoutes from './routes/line.js';
 import lineWebhook from './routes/lineWebhook.js';
@@ -10,6 +10,7 @@ import teamRoutes from './routes/teams.js';
 import userRoutes from './routes/users.js';
 import locationRoutes from './routes/locations.js';
 import indicatorTypeRoutes from './routes/indicatorTypes.js';
+import stripBrandRoutes from './routes/stripBrands.js';
 import { locationReadings, readings } from './routes/readings.js';
 import { locationImages, images } from './routes/images.js';
 
@@ -38,6 +39,7 @@ export function createApp() {
   app.use('/api/v1/readings', authenticate, readings);
   app.use('/api/v1/images', authenticate, images);
   app.use('/api/v1/indicator-types', authenticate, indicatorTypeRoutes);
+  app.use('/api/v1/strip-brands', authenticate, requireAdmin, stripBrandRoutes);
 
   app.use((_req, res) =>
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'ไม่พบ endpoint นี้' } })
