@@ -2358,3 +2358,41 @@ fieldset {
     grid-column: 1 / -1;
   }
 }
+
+/* strip brand admin page: card grid, chart thumbnail and dialog preview */
+.strip-brand-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
+}
+
+.strip-brand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.strip-brand-card__thumb {
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.strip-brand-card__thumb img,
+.strip-brand-preview {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.strip-brand-preview {
+  max-height: 200px;
+  margin-top: 8px;
+}

@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { displayName } from '../lib/format.js';
-import { IconDrop, IconList, IconLogout, IconMap, IconUsers } from './icons.jsx';
+import { IconDrop, IconImage, IconList, IconLogout, IconMap, IconUsers } from './icons.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 
 export function Layout() {
@@ -36,6 +36,12 @@ export function Layout() {
             <NavLink to="/admin/users" className="tab">
               <IconUsers />
               จัดการทีม
+            </NavLink>
+          )}
+          {user?.role === 'admin' && (
+            <NavLink to="/admin/strip-brands" className="tab">
+              <IconImage />
+              ยี่ห้อแถบวัด
             </NavLink>
           )}
         </nav>

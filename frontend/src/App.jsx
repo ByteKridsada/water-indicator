@@ -9,6 +9,7 @@ import { DashboardPage } from './pages/DashboardPage.jsx';
 import { LocationFormPage } from './pages/LocationFormPage.jsx';
 import { MapPage } from './pages/MapPage.jsx';
 import { AdminUsersPage } from './pages/AdminUsersPage.jsx';
+import { AdminStripBrandsPage } from './pages/AdminStripBrandsPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { LiffPage } from './pages/LiffPage.jsx';
 
@@ -35,6 +36,7 @@ export default function App() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route element={<AdminRoute />}>
               <Route path="/admin/users" element={<AdminUsersPage />} />
+              <Route path="/admin/strip-brands" element={<AdminStripBrandsPage />} />
             </Route>
           </Route>
         </Route>
