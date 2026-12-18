@@ -99,7 +99,12 @@ export function AdminStripBrandsPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1 className="page-title">ยี่ห้อแถบวัด</h1>
+        <div>
+          <p className="page-kicker">
+            <b>04</b> ผู้ดูแลระบบ · แผ่นเทียบสี
+          </p>
+          <h1 className="page-title">ยี่ห้อแถบวัด</h1>
+        </div>
         <button type="button" className="btn btn--primary" onClick={() => setDialogBrand(null)}>
           <IconPlus />
           เพิ่มยี่ห้อ

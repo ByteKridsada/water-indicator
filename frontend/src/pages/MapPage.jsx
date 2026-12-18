@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import L from 'leaflet';
-import { MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
+import { MapContainer, Marker, ScaleControl, TileLayer, useMap } from 'react-leaflet';
 import { useLeafletContext } from '@react-leaflet/core';
 import MarkerClusterGroup from 'react-leaflet-cluster';
 // transition rules for cluster zoom/spiderfy animations; the cluster look itself is ours (.loc-cluster)
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import { listLocations } from '../api/locations.js';
 import { listTeams } from '../api/teams.js';
+import { listIndicatorTypes } from '../api/indicatorTypes.js';
 import { fetchReadings } from '../api/readings.js';
 import { useLocationImages } from '../hooks/useLocationImages.js';
 import { Sparkline } from '../components/Sparkline.jsx';
+import { toneClass, toneColor } from '../lib/tone.js';
 import { TrendDialog } from '../components/TrendDialog.jsx';
 import { IconClose, IconExpand, IconImage } from '../components/icons.jsx';
 import { formatDateTime } from '../lib/format.js';
@@ -87,9 +89,9 @@ function FitToLocations({ locations }) {
   return null;
 }
 
-// On wide screens the detail panel floats over the map's right edge (410px wide + 18px inset).
+// On wide screens the detail panel is docked over the map's right edge (400px wide).
 // When a pin is selected and sits under where the panel will be, pan the map so the pin stays visible.
-const PANEL_FOOTPRINT = 410 + 18 + 18;
+const PANEL_FOOTPRINT = 400;
 const PANEL_GAP = 70;
 const isStackedLayout = () => window.matchMedia('(max-width: 900px)').matches; // panel sits below the map
 
@@ -110,7 +112,7 @@ function sinceDays(days) {
   return d.toISOString();
 }
 
-function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, onClose }) {
+function DetailPanel({ location, imageUrl, rangeDays, index, total, typeIds, showTable, onToggleTable, onClose }) {
   const [groups, setGroups] = useState(null);
   const [expanded, setExpanded] = useState(null); // indicator type id shown in the large chart
 
@@ -135,31 +137,40 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
     <>
       <div className="detail-panel__handle" aria-hidden="true" />
       <div className="detail-head">
-        <div className="cell-main">
-          <span className="thumb">{imageUrl ? <img src={imageUrl} alt="" /> : <IconImage size={24} />}</span>
-          <div style={{ minWidth: 0 }}>
-            <h2 className="detail-title">{location.location_name}</h2>
-            <p className="cell-sub">
-              {location.team ? location.team.team_name : 'ไม่มีทีม'}
-              {location.meta_data_1 ? ` · ${location.meta_data_1}` : ''}
-            </p>
-            <p className="cell-sub num" style={{ fontSize: 12 }}>
-              {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
-            </p>
-          </div>
-        </div>
-        <button type="button" className="round-btn" style={{ width: 36, height: 36 }} onClick={onClose} aria-label="ปิดรายละเอียด">
+        {/* survey-sheet index: this point's position in the filtered list */}
+        <span className="detail-code num">
+          จุดที่ {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
+        </span>
+        <button type="button" className="round-btn" onClick={onClose} aria-label="ปิดรายละเอียด">
           <IconClose size={12} />
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <span className="pill pill--indigo">{location.team ? location.team.team_name : 'ไม่มีทีม'}</span>
+      <div className="cell-main" style={{ alignItems: 'flex-start' }}>
+        <span className="thumb">{imageUrl ? <img src={imageUrl} alt="" /> : <IconImage size={22} />}</span>
+        <h2 className="detail-title">{location.location_name}</h2>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-        <h3 style={{ fontSize: 16 }}>ค่าล่าสุด · {rangeDays} วัน</h3>
-        {newest && <span className="hint num">{formatDateTime(newest)}</span>}
+      <dl className="meta-list">
+        <dt>ทีม</dt>
+        <dd>{location.team ? location.team.team_name : 'ไม่มีทีม'}</dd>
+        {location.meta_data_1 && (
+          <>
+            <dt>แหล่งน้ำ</dt>
+            <dd>{location.meta_data_1}</dd>
+          </>
+        )}
+        <dt>พิกัด</dt>
+        <dd className="num">
+          {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
+        </dd>
+        <dt>วัดล่าสุด</dt>
+        <dd className="date">{newest ? formatDateTime(newest) : '—'}</dd>
+      </dl>
+
+      <div className="section-rule">
+        <span>ค่าล่าสุด</span>
+        <span className="num">{rangeDays} วัน</span>
       </div>
 
       {groups === null ? (
@@ -171,7 +182,7 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
           {groups.map((g) => {
             const latest = g.series[g.series.length - 1];
             return (
-              <div className="tile" key={g.indicator_type.id}>
+              <div className={`tile ${toneClass(g.indicator_type.id, typeIds)}`} key={g.indicator_type.id}>
                 <div className="tile__top">
                   <div className="tile__label">{g.indicator_type.name}</div>
                   <button
@@ -189,7 +200,12 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
                   {g.indicator_type.unit && <span className="tile__unit">{g.indicator_type.unit}</span>}
                 </div>
                 <div className="tile__date">{formatDateTime(latest.measured_at)}</div>
-                <Sparkline series={g.series} unit={g.indicator_type.unit || ''} width={150} />
+                <Sparkline
+                  series={g.series}
+                  unit={g.indicator_type.unit || ''}
+                  width={150}
+                  color={toneColor(g.indicator_type.id, typeIds)}
+                />
               </div>
             );
           })}
@@ -199,7 +215,13 @@ function DetailPanel({ location, imageUrl, rangeDays, showTable, onToggleTable, 
       {groups?.map(
         (g) =>
           g.indicator_type.id === expanded && (
-            <TrendDialog key={g.indicator_type.id} group={g} rangeDays={rangeDays} onClose={() => setExpanded(null)} />
+            <TrendDialog
+              key={g.indicator_type.id}
+              group={g}
+              rangeDays={rangeDays}
+              color={toneColor(g.indicator_type.id, typeIds)}
+              onClose={() => setExpanded(null)}
+            />
           )
       )}
 
@@ -276,6 +298,8 @@ function HistoryTable({ location, rangeDays, onLoaded }) {
 export function MapPage() {
   const [locations, setLocations] = useState([]);
   const [teams, setTeams] = useState([]);
+  // all indicator type ids, so each indicator keeps one colour on every location
+  const [typeIds, setTypeIds] = useState([]);
   const [teamId, setTeamId] = useState('');
   const [metaFilter, setMetaFilter] = useState('');
   const [rangeDays, setRangeDays] = useState(7);
@@ -294,6 +318,9 @@ export function MapPage() {
 
   useEffect(() => {
     listTeams().then(setTeams).catch(() => setTeams([]));
+    listIndicatorTypes()
+      .then((types) => setTypeIds(types.map((t) => t.id)))
+      .catch(() => setTypeIds([]));
   }, []);
 
   const metaOptions = useMemo(
@@ -338,11 +365,13 @@ export function MapPage() {
   }
 
   return (
-    <div className="page">
-      <div className="page-head">
+    <div className="page page--map">
+      <div className="map-toolbar">
         <div>
+          <p className="page-kicker">
+            <b>01</b> ข้อมูล · แผนที่
+          </p>
           <h1 className="page-title">แผนที่จุดตรวจวัด</h1>
-          <p className="page-sub">คลิกหมุดเพื่อดูรายละเอียดและค่าตัวชี้วัดของจุดนั้น · {visible.length} จุด</p>
         </div>
         <div className="filter-bar">
           <div className="field">
@@ -384,6 +413,7 @@ export function MapPage() {
 
       <section className="map-card" aria-label="แผนที่">
         <MapContainer center={DEFAULT_CENTER} zoom={10}>
+          <ScaleControl position="bottomleft" imperial={false} />
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -410,6 +440,22 @@ export function MapPage() {
         </MapContainer>
         {!loading && visible.length === 0 && <div className="map-empty">ไม่มีจุดตรวจวัดตามตัวกรองนี้</div>}
 
+        {/* survey-sheet stamp: what the map is showing right now */}
+        <div className="map-stamp" aria-live="polite">
+          <div>
+            <span className="map-stamp__value num">{visible.length}</span>
+            <span className="map-stamp__label">จุดตรวจวัด</span>
+          </div>
+          <div>
+            <span className="map-stamp__value num">{new Set(visible.map((l) => l.team?.id).filter(Boolean)).size}</span>
+            <span className="map-stamp__label">ทีม</span>
+          </div>
+          <div>
+            <span className="map-stamp__value num">{rangeDays}</span>
+            <span className="map-stamp__label">วันล่าสุด</span>
+          </div>
+        </div>
+
         {/* no pin selected -> no panel at all, so the map gets the whole card */}
         {selected && (
           <aside ref={panelRef} className="detail-panel" aria-label="รายละเอียดจุดตรวจวัด">
@@ -417,6 +463,9 @@ export function MapPage() {
               location={selected}
               imageUrl={imageUrls[selected.id]}
               rangeDays={rangeDays}
+              typeIds={typeIds}
+              index={visible.indexOf(selected)}
+              total={visible.length}
               showTable={showTable}
               onToggleTable={() => setShowTable((v) => !v)}
               onClose={() => select(null)}

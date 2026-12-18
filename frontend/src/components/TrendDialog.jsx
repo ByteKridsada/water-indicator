@@ -4,7 +4,7 @@ import { IconClose } from './icons.jsx';
 import { formatDate } from '../lib/format.js';
 
 // Full-size chart for one indicator. Same native <dialog> + showModal pattern as AiResultDialog.
-export function TrendDialog({ group, rangeDays, onClose }) {
+export function TrendDialog({ group, rangeDays, color, onClose }) {
   const dialogRef = useRef(null);
   const { indicator_type: type, series } = group;
   const unit = type.unit || '';
@@ -56,7 +56,7 @@ export function TrendDialog({ group, rangeDays, onClose }) {
           {series.length < 2 ? (
             <p className="hint">ต้องมีอย่างน้อย 2 ค่าจึงจะแสดงกราฟ</p>
           ) : (
-            <TrendChart series={series} unit={unit} />
+            <TrendChart series={series} unit={unit} color={color} />
           )}
           <dl className="trend-stats">
             {stats.map(([label, value]) => (

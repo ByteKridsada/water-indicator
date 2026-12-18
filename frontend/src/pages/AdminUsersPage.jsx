@@ -7,6 +7,7 @@ import { UserAvatar } from '../components/UserAvatar.jsx';
 import { UserEditDialog } from '../components/UserEditDialog.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { groupUsersByTeam } from '../lib/groupUsers.js';
+import { toneClass } from '../lib/tone.js';
 
 const ROLE_LABELS = { member: 'สมาชิก', admin: 'ผู้ดูแลระบบ' };
 
@@ -14,6 +15,7 @@ export function AdminUsersPage() {
   const { user: currentUser, refresh } = useAuth();
   const [users, setUsers] = useState([]);
   const [teams, setTeams] = useState([]);
+  const teamIds = teams.map((t) => t.id); // ranks teams for their chip colour (lib/tone.js)
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [editingTeamId, setEditingTeamId] = useState(null);
@@ -129,9 +131,14 @@ export function AdminUsersPage() {
 
   return (
     <div className="page">
-      <div>
-        <h1 className="page-title">จัดการทีมผู้ใช้งาน</h1>
-        <p className="page-sub">กำหนดทีมให้สมาชิกที่สมัครเข้ามา สมาชิกที่ยังไม่มีทีมจะแก้ไขจุดตรวจวัดใดไม่ได้</p>
+      <div className="page-head">
+        <div>
+          <p className="page-kicker">
+            <b>03</b> ผู้ดูแลระบบ · ทีมและผู้ใช้
+          </p>
+          <h1 className="page-title">จัดการทีมผู้ใช้งาน</h1>
+          <p className="page-sub">กำหนดทีมให้สมาชิกที่สมัครเข้ามา สมาชิกที่ยังไม่มีทีมจะแก้ไขจุดตรวจวัดใดไม่ได้</p>
+        </div>
       </div>
 
       {!unassignedOnly && unassignedCount > 0 && (
@@ -176,7 +183,7 @@ export function AdminUsersPage() {
                   </form>
                 </li>
               ) : (
-                <li key={t.id} className="team-chip">
+                <li key={t.id} className={`team-chip ${toneClass(t.id, teamIds)}`}>
                   <span>
                     <strong style={{ fontWeight: 600 }}>{t.team_name}</strong>{' '}
                     <span className="muted" style={{ fontSize: 13 }}>

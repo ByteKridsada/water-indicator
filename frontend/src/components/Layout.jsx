@@ -4,9 +4,23 @@ import { displayName } from '../lib/format.js';
 import { IconDrop, IconImage, IconList, IconLogout, IconMap, IconUsers } from './icons.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 
+// One sidebar entry. The two-digit code is the "survey sheet" index shown before the label.
+function NavItem({ to, end, code, icon, children }) {
+  return (
+    <NavLink to={to} end={end} className="side-link">
+      <span className="side-link__code" aria-hidden="true">
+        {code}
+      </span>
+      {icon}
+      <span className="side-link__label">{children}</span>
+    </NavLink>
+  );
+}
+
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const isAdmin = user?.role === 'admin';
 
   function handleLogout() {
     logout();
@@ -15,56 +29,57 @@ export function Layout() {
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <div className="brand">
+      <aside className="side">
+        <div className="side-brand">
           <span className="brand-mark">
-            <IconDrop size={24} />
+            <IconDrop size={18} />
           </span>
-          ระบบคุณภาพน้ำ
+          <span className="side-brand__text">
+            ระบบคุณภาพน้ำ
+            <small>WATER QUALITY</small>
+          </span>
         </div>
 
-        <nav className="tabs" aria-label="เมนูหลัก">
-          <NavLink to="/map" className="tab">
-            <IconMap />
+        <nav className="side-nav" aria-label="เมนูหลัก">
+          <div className="side-group">ข้อมูล</div>
+          <NavItem to="/map" code="01" icon={<IconMap />}>
             แผนที่
-          </NavLink>
-          <NavLink to="/" end className="tab">
-            <IconList />
+          </NavItem>
+          <NavItem to="/" end code="02" icon={<IconList />}>
             จุดตรวจวัด
-          </NavLink>
-          {user?.role === 'admin' && (
-            <NavLink to="/admin/users" className="tab">
-              <IconUsers />
-              จัดการทีม
-            </NavLink>
-          )}
-          {user?.role === 'admin' && (
-            <NavLink to="/admin/strip-brands" className="tab">
-              <IconImage />
-              ยี่ห้อแถบวัด
-            </NavLink>
+          </NavItem>
+          {isAdmin && (
+            <>
+              <div className="side-group">ผู้ดูแลระบบ</div>
+              <NavItem to="/admin/users" code="03" icon={<IconUsers />}>
+                จัดการทีม
+              </NavItem>
+              <NavItem to="/admin/strip-brands" code="04" icon={<IconImage />}>
+                ยี่ห้อแถบวัด
+              </NavItem>
+            </>
           )}
         </nav>
 
-        <div className="user-block">
-          <div className="user-block__text">
-            <NavLink to="/profile" className="user-block__email" title={user?.email}>
+        <div className="side-user">
+          <UserAvatar as={NavLink} to="/profile" user={user} aria-label="ข้อมูลบัญชี" />
+          <div className="side-user__text">
+            <NavLink to="/profile" className="side-user__name" title={user?.email}>
               {displayName(user)}
             </NavLink>
             {user?.team ? (
-              <span className="user-block__team">{user.team.team_name}</span>
-            ) : user?.role === 'admin' ? (
-              <span className="user-block__team">ผู้ดูแลระบบ</span>
+              <span className="side-user__team">{user.team.team_name}</span>
+            ) : isAdmin ? (
+              <span className="side-user__team">ผู้ดูแลระบบ</span>
             ) : (
-              <span className="user-block__team user-block__team--none">ยังไม่มีทีม</span>
+              <span className="side-user__team side-user__team--none">ยังไม่มีทีม</span>
             )}
           </div>
-          <UserAvatar as={NavLink} to="/profile" user={user} aria-label="ข้อมูลบัญชี" />
-          <button type="button" className="round-btn" onClick={handleLogout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
+          <button type="button" className="side-logout" onClick={handleLogout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
             <IconLogout />
           </button>
         </div>
-      </header>
+      </aside>
 
       <main className="app-main">
         <Outlet />

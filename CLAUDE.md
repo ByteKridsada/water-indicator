@@ -65,7 +65,7 @@ npm run lint
 - Add API calls in `src/api/<resource>.js` as thin wrappers around `apiClient`. Pages don't call axios directly.
 - `apiClient` moves the server's error message into `err.message`, so pages display that.
 - Hiding UI by role is for usability only; the backend enforces permissions.
-- Styling follows design direction C: tokens at the top of `src/index.css`; teal is the brand and data color, indigo is for interaction and selection. Keep status colors (green, amber, red) out of the UI until water-quality thresholds exist.
+- Styling is a soft console: tokens at the top of `src/index.css`. A navy header band sits behind each page title, and periwinkle (`--indigo`) is for interaction and selection. Teal is the data colour (pins, readings). Teams and indicator types get categorical hues `--c1..--c4` through `src/lib/tone.js`, ranked by sorted id. Keep status colors (green, amber, red) out of the UI until water-quality thresholds exist.
 
 Map markers are clustered with `react-leaflet-cluster` in `MapPage.jsx`. Keep each pin's `position` array and `icon` stable between renders (memoised in `LocationMarker`): a new array makes react-leaflet call `setLatLng`, which collapses an open spiderfy fan.
 

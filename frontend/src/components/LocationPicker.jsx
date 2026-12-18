@@ -8,7 +8,7 @@ const SEARCH_ZOOM = 15;
 
 const PIN_ICON = L.divIcon({
   className: 'pick-marker',
-  html: '<svg width="40" height="48" viewBox="0 0 24 29" aria-hidden="true"><path d="M12 28s9-8.1 9-15a9 9 0 1 0-18 0c0 6.9 9 15 9 15Z" fill="#5a56b8" stroke="#ffffff" stroke-width="1.6"></path><circle cx="12" cy="12.5" r="3.4" fill="#ffffff"></circle></svg>',
+  html: '<svg width="40" height="48" viewBox="0 0 24 29" aria-hidden="true"><path d="M12 28s9-8.1 9-15a9 9 0 1 0-18 0c0 6.9 9 15 9 15Z" fill="#4a4fcf" stroke="#ffffff" stroke-width="1.6"></path><circle cx="12" cy="12.5" r="3.4" fill="#ffffff"></circle></svg>',
   iconSize: [40, 48],
   iconAnchor: [20, 47],
 });

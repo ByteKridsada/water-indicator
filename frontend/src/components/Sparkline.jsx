@@ -49,7 +49,7 @@ export function Sparkline({ series, unit = '', width = 150, height = 44, color =
         <circle cx={last.x} cy={last.y} r="4" fill={color} stroke="var(--surface-soft)" strokeWidth="2" />
         {active && (
           <>
-            <line x1={active.x} x2={active.x} y1="0" y2={height} stroke="#b9cfca" strokeWidth="1" />
+            <line x1={active.x} x2={active.x} y1="0" y2={height} stroke="#c9cec7" strokeWidth="1" />
             <circle cx={active.x} cy={active.y} r="5" fill={color} stroke="#ffffff" strokeWidth="2" />
           </>
         )}

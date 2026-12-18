@@ -6,12 +6,14 @@ import { listTeams } from '../api/teams.js';
 import { useLocationImages } from '../hooks/useLocationImages.js';
 import { IconChevronRight, IconImage, IconPin, IconPlus } from '../components/icons.jsx';
 import { timeAgo } from '../lib/format.js';
+import { toneClass } from '../lib/tone.js';
 
 export function DashboardPage() {
   const { user } = useAuth();
   const [locations, setLocations] = useState([]);
   const [total, setTotal] = useState(0);
   const [teams, setTeams] = useState([]);
+  const teamIds = teams.map((t) => t.id); // ranks teams for their chip colour (lib/tone.js)
   const [q, setQ] = useState('');
   const [teamId, setTeamId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -61,6 +63,9 @@ export function DashboardPage() {
     <div className="page">
       <div className="page-head">
         <div>
+          <p className="page-kicker">
+            <b>02</b> ข้อมูล · ทะเบียนจุด
+          </p>
           <h1 className="page-title">จุดตรวจวัด</h1>
           <p className="page-sub">สมาชิกในทีมเดียวกันแก้ไขจุดของทีมร่วมกันได้</p>
         </div>
@@ -72,8 +77,8 @@ export function DashboardPage() {
 
       <section className="stats" aria-label="สรุป">
         <div className="stat">
-          <span className="stat__icon pill--teal">
-            <IconPin size={22} />
+          <span className="stat__icon">
+            <IconPin size={18} />
           </span>
           <div>
             <div className="stat__value num">{total}</div>
@@ -139,7 +144,7 @@ export function DashboardPage() {
                 </div>
                 <span>
                   {loc.team ? (
-                    <span className="pill pill--indigo">{loc.team.team_name}</span>
+                    <span className={`pill pill--tone ${toneClass(loc.team.id, teamIds)}`}>{loc.team.team_name}</span>
                   ) : (
                     <span className="pill pill--neutral">ไม่มีทีม</span>
                   )}

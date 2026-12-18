@@ -384,9 +384,12 @@ export function ProfilePage() {
 
   return (
     <div className="page" style={{ maxWidth: 720 }}>
-      <div>
-        <h1 className="page-title">ข้อมูลบัญชี</h1>
-        <p className="page-sub">แก้ไขรูปโปรไฟล์ ชื่อ อีเมล และรหัสผ่านของคุณ</p>
+      <div className="page-head">
+        <div>
+          <p className="page-kicker">บัญชีผู้ใช้</p>
+          <h1 className="page-title">ข้อมูลบัญชี</h1>
+          <p className="page-sub">แก้ไขรูปโปรไฟล์ ชื่อ อีเมล และรหัสผ่านของคุณ</p>
+        </div>
       </div>
       <PhotoCard user={user} onUpdated={updateUser} />
       <DetailsCard user={user} onUpdated={updateUser} />

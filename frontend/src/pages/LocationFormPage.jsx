@@ -189,9 +189,14 @@ export function LocationFormPage() {
         กลับไปหน้ารายการ
       </Link>
 
-      <div>
-        <h1 className="page-title">{isEdit ? 'แก้ไขจุดตรวจวัด' : 'เพิ่มจุดตรวจวัด'}</h1>
-        <p className="page-sub">สมาชิกในทีมเดียวกันแก้ไขจุดนี้ร่วมกันได้</p>
+      <div className="page-head">
+        <div>
+          <p className="page-kicker">
+            <b>02</b> ข้อมูล · {isEdit ? 'แก้ไขจุด' : 'จุดใหม่'}
+          </p>
+          <h1 className="page-title">{isEdit ? 'แก้ไขจุดตรวจวัด' : 'เพิ่มจุดตรวจวัด'}</h1>
+          <p className="page-sub">สมาชิกในทีมเดียวกันแก้ไขจุดนี้ร่วมกันได้</p>
+        </div>
       </div>
 
       {isEdit && !canEdit && <p className="form-warning">คุณไม่มีสิทธิ์แก้ไขจุดนี้ จึงแสดงเป็นแบบอ่านอย่างเดียว</p>}
