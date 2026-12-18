@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { listAllUsers } from '../api/users.js';
-import { createTeam, deleteTeam, listTeams, renameTeam } from '../api/teams.js';
+import { listTeams } from '../api/teams.js';
+import { listStripBrands } from '../api/stripBrands.js';
 import { IconPlus, IconUserPlus } from '../components/icons.jsx';
 import { displayName, formatDate } from '../lib/format.js';
 import { UserAvatar } from '../components/UserAvatar.jsx';
+import { TeamDialog } from '../components/TeamDialog.jsx';
 import { UserEditDialog } from '../components/UserEditDialog.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { groupUsersByTeam } from '../lib/groupUsers.js';
@@ -15,11 +17,11 @@ export function AdminUsersPage() {
   const { user: currentUser, refresh } = useAuth();
   const [users, setUsers] = useState([]);
   const [teams, setTeams] = useState([]);
+  const [brands, setBrands] = useState([]); // strip brands a team can choose from
   const teamIds = teams.map((t) => t.id); // ranks teams for their chip colour (lib/tone.js)
   const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const [newTeamName, setNewTeamName] = useState('');
-  const [editingTeamId, setEditingTeamId] = useState(null);
-  const [editingName, setEditingName] = useState('');
+  // team dialog state ≈ `.sheet(item:)`: undefined = closed, null = add, a team = edit
+  const [dialogTeam, setDialogTeam] = useState(undefined);
   // The selected row ≈ `@State var selectedUserID: UUID?` driving `.sheet(item:)` in SwiftUI:
   // non-null shows the dialog, null dismisses it. Only the id is stored, and the user is
   // looked up from `users` on every render so the dialog always sees current data.
@@ -31,12 +33,14 @@ export function AdminUsersPage() {
     setLoading(true);
     setError('');
     try {
-      const [allUsers, teamsRes] = await Promise.all([
+      const [allUsers, teamsRes, brandsRes] = await Promise.all([
         listAllUsers({ unassigned: unassignedOnly ? true : undefined }),
         listTeams(),
+        listStripBrands(),
       ]);
       setUsers(allUsers);
       setTeams(teamsRes);
+      setBrands(brandsRes);
     } catch (err) {
       setError(err.message || 'โหลดข้อมูลไม่สำเร็จ');
     } finally {
@@ -85,47 +89,17 @@ export function AdminUsersPage() {
     }
   }
 
-  async function handleCreateTeam(e) {
-    e.preventDefault();
-    if (!newTeamName.trim()) return;
-    try {
-      const team = await createTeam(newTeamName.trim());
-      setTeams((prev) =>
-        [...prev, { ...team, member_count: 0, location_count: 0 }].sort((a, b) => a.team_name.localeCompare(b.team_name, 'th'))
-      );
-      setNewTeamName('');
-    } catch (err) {
-      alert(err.message || 'สร้างทีมไม่สำเร็จ');
-    }
+  // The dialog reports a saved team; its list row has no member/location counts for a new team yet.
+  // Reload the list so the counts, the sort order and the grouped users below all stay in step.
+  function handleTeamSaved() {
+    load();
   }
 
-  async function handleRenameTeam(e) {
-    e.preventDefault();
-    const name = editingName.trim();
-    if (!name) return;
-    try {
-      const updated = await renameTeam(editingTeamId, name);
-      setTeams((prev) => prev.map((t) => (t.id === updated.id ? { ...t, team_name: updated.team_name } : t)));
-      setUsers((prev) =>
-        prev.map((u) => (u.team?.id === updated.id ? { ...u, team: { ...u.team, team_name: updated.team_name } } : u))
-      );
-      setEditingTeamId(null);
-    } catch (err) {
-      alert(err.message || 'เปลี่ยนชื่อทีมไม่สำเร็จ');
-    }
-  }
-
-  async function handleDeleteTeam(team) {
-    const message =
-      `ลบทีม "${team.team_name}"?\n\n` +
-      `สมาชิก ${team.member_count} คน และจุดตรวจวัด ${team.location_count} จุด จะกลายเป็น "ไม่มีทีม" ` +
-      'สมาชิกเหล่านั้นจะแก้ไขจุดตรวจวัดไม่ได้จนกว่าจะกำหนดทีมใหม่ (จุดตรวจวัดไม่ถูกลบ)';
-    if (!window.confirm(message)) return;
-    try {
-      await deleteTeam(team.id);
-      await load();
-    } catch (err) {
-      alert(err.message || 'ลบทีมไม่สำเร็จ');
+  function handleTeamKeyDown(e, team) {
+    // role="button" doesn't get a native button's keyboard behaviour, so add Enter and Space
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setDialogTeam(team);
     }
   }
 
@@ -156,72 +130,65 @@ export function AdminUsersPage() {
         </div>
       )}
 
-      <section className="card" aria-labelledby="teams-title">
+      <div className="section-head">
         <h2 className="card-title" id="teams-title">
           ทีม
         </h2>
-        {teams.length > 0 && (
-          <ul className="team-chips">
-            {teams.map((t) =>
-              editingTeamId === t.id ? (
-                <li key={t.id} className="team-chip">
-                  <form className="inline-form" onSubmit={handleRenameTeam}>
-                    <input
-                      className="input"
-                      type="text"
-                      aria-label={`ชื่อใหม่ของ ${t.team_name}`}
-                      value={editingName}
-                      onChange={(e) => setEditingName(e.target.value)}
-                      autoFocus
-                    />
-                    <button type="submit" className="btn btn--accent btn--small">
-                      บันทึก
-                    </button>
-                    <button type="button" className="link-button" onClick={() => setEditingTeamId(null)}>
-                      ยกเลิก
-                    </button>
-                  </form>
-                </li>
-              ) : (
-                <li key={t.id} className={`team-chip ${toneClass(t.id, teamIds)}`}>
-                  <span>
-                    <strong style={{ fontWeight: 600 }}>{t.team_name}</strong>{' '}
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      {t.member_count} คน · {t.location_count} จุด
-                    </span>
+        <button type="button" className="btn btn--outline btn--small" onClick={() => setDialogTeam(null)}>
+          <IconPlus size={16} />
+          เพิ่มทีม
+        </button>
+      </div>
+
+      <section className="list-card" aria-labelledby="teams-title">
+        {loading ? (
+          <p className="empty-state">กำลังโหลด...</p>
+        ) : teams.length === 0 ? (
+          <p className="empty-state">ยังไม่มีทีม กด "เพิ่มทีม" เพื่อสร้างทีมแรก</p>
+        ) : (
+          <>
+            <div className="list-row list-row--head teams-row">
+              <span>ทีม</span>
+              <span>สมาชิก</span>
+              <span>จุดตรวจวัด</span>
+              <span>ยี่ห้อแถบวัด</span>
+              <span>สร้างเมื่อ</span>
+            </div>
+            {teams.map((t) => {
+              const brand = brands.find((b) => b.id === t.effective_strip_brand_id);
+              return (
+                <div
+                  key={t.id}
+                  className="list-row teams-row users-row--clickable"
+                  role="button"
+                  tabIndex={0}
+                  aria-haspopup="dialog"
+                  aria-label={`แก้ไขข้อมูลทีม ${t.team_name}`}
+                  onClick={() => setDialogTeam(t)}
+                  onKeyDown={(e) => handleTeamKeyDown(e, t)}
+                >
+                  <div className={`cell-main team-name ${toneClass(t.id, teamIds)}`}>
+                    <span className="team-name__dot" aria-hidden="true" />
+                    <span className="cell-title">{t.team_name}</span>
+                  </div>
+                  <span>{t.member_count} คน</span>
+                  <span>{t.location_count} จุด</span>
+                  <span className="cell-brand">
+                    {brand ? (
+                      <>
+                        <span className="cell-title cell-title--plain">{brand.name}</span>
+                        {!t.strip_brand_id && <span className="pill pill--neutral">ค่าเริ่มต้น</span>}
+                      </>
+                    ) : (
+                      <span className="cell-sub">ยังไม่ได้ตั้งยี่ห้อ</span>
+                    )}
                   </span>
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => {
-                      setEditingTeamId(t.id);
-                      setEditingName(t.team_name);
-                    }}
-                  >
-                    เปลี่ยนชื่อ
-                  </button>
-                  <button type="button" className="link-button link-button--danger" onClick={() => handleDeleteTeam(t)}>
-                    ลบ
-                  </button>
-                </li>
-              )
-            )}
-          </ul>
+                  <span className="cell-sub">{t.created_at ? formatDate(t.created_at) : '—'}</span>
+                </div>
+              );
+            })}
+          </>
         )}
-        <form className="inline-form" onSubmit={handleCreateTeam}>
-          <input
-            className="input"
-            type="text"
-            placeholder="ชื่อทีมใหม่"
-            aria-label="ชื่อทีมใหม่"
-            value={newTeamName}
-            onChange={(e) => setNewTeamName(e.target.value)}
-          />
-          <button type="submit" className="btn btn--outline btn--small" disabled={!newTeamName.trim()}>
-            <IconPlus size={16} />
-            เพิ่มทีม
-          </button>
-        </form>
       </section>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -292,6 +259,17 @@ export function AdminUsersPage() {
           </>
         )}
       </section>
+
+      {dialogTeam !== undefined && (
+        <TeamDialog
+          key={dialogTeam?.id ?? 'new'}
+          team={dialogTeam}
+          brands={brands}
+          onClose={() => setDialogTeam(undefined)}
+          onSaved={handleTeamSaved}
+          onDeleted={handleTeamSaved}
+        />
+      )}
 
       {editingUser && (
         <UserEditDialog

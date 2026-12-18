@@ -371,3 +371,9 @@ SELECT id, file_path FROM images
 - [ ] ไม่ส่ง `line_user_id` ดิบออกจาก endpoint ใดเลย ส่งเฉพาะ boolean `line_linked` (ดูข้อ 9)
 - [ ] route `/line/*` ตรวจ LINE ID token ทุกครั้ง และ `/line/link` มี rate limit
 - [ ] ใช้ parameterized query / ORM ทุกจุด (ค่าที่มาจาก `q`, `bbox` ไปอยู่ใน SQL)
+
+### ยี่ห้อ default และยี่ห้อของทีม (2026-12-18)
+
+- `PUT /strip-brands/:id/default` (admin) ตั้งยี่ห้อนี้เป็น default และยกเลิก default เดิม · `is_default` อยู่ในผลของ `/strip-brands` · `PATCH /strip-brands/:id` ไม่รับ `is_default` · `DELETE` ยี่ห้อ default -> 409
+- `PATCH /teams/:id` (admin) รับ `team_name` และ/หรือ `strip_brand_id` (uuid หรือ `null` เพื่อกลับไปใช้ default) · ยี่ห้อที่ไม่มี -> 404
+- `GET /teams` คืน `strip_brand_id` (ที่ทีมเลือก) และ `effective_strip_brand_id` (ที่ใช้จริง: ที่เลือก ไม่งั้น default ไม่งั้น `null`)

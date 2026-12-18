@@ -2981,3 +2981,45 @@ input[type='file']:focus-visible {
   max-height: 200px;
   margin-top: 8px;
 }
+
+/* Teams table: one row per team, clicking a row opens its dialog */
+.teams-row {
+  grid-template-columns: minmax(200px, 2fr) 100px 110px minmax(180px, 1.5fr) 120px;
+  min-width: 760px;
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.team-name__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone, var(--faint));
+  flex-shrink: 0;
+}
+
+.cell-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cell-title--plain {
+  font-weight: 500;
+}
+
+/* delete sits on the left of the footer, save and cancel on the right */
+.team-dialog__actions {
+  align-items: center;
+}
+
+.team-dialog__spacer {
+  flex: 1;
+}

@@ -102,6 +102,7 @@ CREATE TABLE strip_brands (
     name                VARCHAR(255) NOT NULL,
     description         TEXT,
     chart_image_path    TEXT,                  -- relative path under UPLOAD_DIR; NULL until a chart is uploaded
+    is_default          BOOLEAN NOT NULL DEFAULT false,   -- at most one row is true (partial unique index)
     created_by_user_id  UUID REFERENCES users(id) ON DELETE SET NULL,   -- audit only
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -109,6 +110,12 @@ CREATE TABLE strip_brands (
 
 -- ชื่อยี่ห้อซ้ำกันไม่ได้ (ไม่สนตัวพิมพ์เล็ก/ใหญ่)
 CREATE UNIQUE INDEX uq_strip_brands_name_lower ON strip_brands (lower(name));
+
+-- ยี่ห้อ default ได้ไม่เกิน 1 ยี่ห้อ (ทีมที่ยังไม่เลือกยี่ห้อใช้ยี่ห้อนี้)
+CREATE UNIQUE INDEX uq_strip_brands_one_default ON strip_brands (is_default) WHERE is_default;
+
+-- ยี่ห้อที่ทีมเลือกใช้ได้ 1 ยี่ห้อ (NULL = ใช้ default) · ลบยี่ห้อแล้วทีมกลับไปใช้ default
+ALTER TABLE teams ADD COLUMN strip_brand_id UUID REFERENCES strip_brands(id) ON DELETE SET NULL;
 
 -- ------------------------------------------------------------
 -- images: รูปภาพที่รับเข้ามาผ่าน LINE OA ผูกกับ location

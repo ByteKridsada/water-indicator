@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
-import { deleteStripBrand, fetchStripBrandChartUrl, listStripBrands } from '../api/stripBrands.js';
+import {
+  deleteStripBrand,
+  fetchStripBrandChartUrl,
+  listStripBrands,
+  setDefaultStripBrand,
+} from '../api/stripBrands.js';
 import { StripBrandDialog } from '../components/StripBrandDialog.jsx';
 import { IconPlus } from '../components/icons.jsx';
 
 // One brand card. The chart is a protected image, so it is fetched as a blob; the object URL
 // is revoked when the card unmounts or the chart changes (chart_image_url carries ?v=).
-function StripBrandCard({ brand, onEdit, onDelete }) {
+function StripBrandCard({ brand, onEdit, onDelete, onMakeDefault }) {
   const [src, setSrc] = useState(null);
 
   useEffect(() => {
@@ -39,15 +44,26 @@ function StripBrandCard({ brand, onEdit, onDelete }) {
           <span className="pill pill--neutral">ยังไม่มีแผ่นเทียบสี</span>
         )}
       </div>
-      <h2 className="card-title">{brand.name}</h2>
+      <h2 className="card-title">
+        {brand.name}{' '}
+        {brand.is_default && <span className="pill pill--neutral">ค่าเริ่มต้น</span>}
+      </h2>
       {brand.description && <p className="muted">{brand.description}</p>}
       <div className="form-actions">
         <button type="button" className="btn btn--outline btn--small" onClick={() => onEdit(brand)}>
           แก้ไข
         </button>
-        <button type="button" className="btn btn--outline btn--small" onClick={() => onDelete(brand)}>
-          ลบ
-        </button>
+        {!brand.is_default && (
+          <button type="button" className="btn btn--outline btn--small" onClick={() => onMakeDefault(brand)}>
+            ตั้งเป็นค่าเริ่มต้น
+          </button>
+        )}
+        {/* the server refuses to delete the default brand, so hide the button instead of offering a failing action */}
+        {!brand.is_default && (
+          <button type="button" className="btn btn--outline btn--small" onClick={() => onDelete(brand)}>
+            ลบ
+          </button>
+        )}
       </div>
     </li>
   );
@@ -84,6 +100,17 @@ export function AdminStripBrandsPage() {
         (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
       )
     );
+  }
+
+  async function handleMakeDefault(brand) {
+    setError('');
+    try {
+      await setDefaultStripBrand(brand.id);
+      // only one brand is the default, so move the flag locally
+      setBrands((prev) => prev.map((b) => ({ ...b, is_default: b.id === brand.id })));
+    } catch (err) {
+      setError(err.message || 'ตั้งค่าเริ่มต้นไม่สำเร็จ');
+    }
   }
 
   async function handleDelete(brand) {
@@ -126,7 +153,13 @@ export function AdminStripBrandsPage() {
       ) : (
         <ul className="strip-brand-grid">
           {brands.map((b) => (
-            <StripBrandCard key={b.id} brand={b} onEdit={setDialogBrand} onDelete={handleDelete} />
+            <StripBrandCard
+              key={b.id}
+              brand={b}
+              onEdit={setDialogBrand}
+              onDelete={handleDelete}
+              onMakeDefault={handleMakeDefault}
+            />
           ))}
         </ul>
       )}

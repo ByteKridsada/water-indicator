@@ -8,10 +8,20 @@ const router = Router();
 
 const teamBody = z.object({ team_name: z.string().trim().min(1).max(255) });
 
+// PATCH may rename the team, pick its strip brand (null = back to the default), or both
+const patchBody = teamBody
+  .extend({ strip_brand_id: z.string().uuid().nullable() })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { message: 'ต้องระบุฟิลด์ที่จะแก้ไขอย่างน้อยหนึ่งฟิลด์' });
+
+const TEAM_COLUMNS = `id, team_name, strip_brand_id, created_at`;
+
 router.get('/', async (_req, res, next) => {
   try {
     const rows = await many(
-      `SELECT t.id, t.team_name, t.created_at,
+      `SELECT t.id, t.team_name, t.strip_brand_id, t.created_at,
+              -- the brand the team actually uses: its own choice, else the default (NULL if neither exists)
+              COALESCE(t.strip_brand_id, (SELECT b.id FROM strip_brands b WHERE b.is_default)) AS effective_strip_brand_id,
               (SELECT count(*) FROM locations l WHERE l.team_id = t.id)::int AS location_count,
               (SELECT count(*) FROM users u WHERE u.team_id = t.id)::int AS member_count
          FROM teams t
@@ -38,10 +48,23 @@ router.post('/', requireAdmin, async (req, res, next) => {
 
 router.patch('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const { team_name } = teamBody.parse(req.body);
+    const input = patchBody.parse(req.body);
+    if (input.strip_brand_id) {
+      const brand = await one(`SELECT id FROM strip_brands WHERE id = $1`, [input.strip_brand_id]);
+      if (!brand) throw notFound('ไม่พบยี่ห้อนี้');
+    }
+    const sets = [];
+    const params = [];
+    for (const field of ['team_name', 'strip_brand_id']) {
+      if (field in input) {
+        params.push(input[field]);
+        sets.push(`${field} = $${params.length}`);
+      }
+    }
+    params.push(req.params.id);
     const team = await one(
-      `UPDATE teams SET team_name = $1 WHERE id = $2 RETURNING id, team_name, created_at`,
-      [team_name, req.params.id]
+      `UPDATE teams SET ${sets.join(', ')} WHERE id = $${params.length} RETURNING ${TEAM_COLUMNS}`,
+      params
     );
     if (!team) throw notFound('ไม่พบทีมนี้');
     res.json({ data: team });

@@ -16,6 +16,12 @@ export async function updateStripBrand(id, payload) {
   return data.data;
 }
 
+// The default brand is what teams without their own choice use; setting one clears the old one.
+export async function setDefaultStripBrand(id) {
+  const { data } = await apiClient.put(`/strip-brands/${id}/default`);
+  return data.data;
+}
+
 export async function deleteStripBrand(id) {
   await apiClient.delete(`/strip-brands/${id}`);
 }

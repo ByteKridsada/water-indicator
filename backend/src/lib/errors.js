@@ -14,6 +14,8 @@ export const forbidden = (message = 'ไม่มีสิทธิ์ดำเ�
 export const notFound = (message = 'ไม่พบข้อมูลที่ร้องขอ') =>
   new AppError(404, 'NOT_FOUND', message);
 
+export const conflict = (message) => new AppError(409, 'CONFLICT', message);
+
 // Postgres error code -> HTTP status, per docs/api-spec.md §1
 const PG_STATUS = {
   '23505': [409, 'CONFLICT', 'ข้อมูลนี้มีอยู่ในระบบแล้ว'],
