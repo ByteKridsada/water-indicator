@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Water-quality reporting system with an interactive map, built from a Thai TOR. The current TOR is v2 (`TOR_IRCS_v2.pdf`, single delivery due 2027-01-08); `docs/tor.md` summarises it, with a clause-by-clause checklist. `TOR_Indicators_Map_System_Draft4.docx` is superseded.
+Water-quality reporting system with an interactive map, built from a Thai TOR. The current TOR is v2 (`TOR_IRCS_v2.pdf`, single delivery due 2027-01-08); `docs/tor.md` summarises it, with a clause-by-clause checklist.
 
 - `backend/`: Express + PostgreSQL REST API (ES modules, plain JavaScript)
 - `frontend/`: React + Vite SPA with Leaflet/OpenStreetMap
@@ -34,7 +34,7 @@ npm run lint
 - Ask before assuming when a requirement is ambiguous. Don't pick a default silently.
 - Don't invent answers to these open requirements (`docs/api-spec.md` §11):
   1. What Meta Data 1 stores (free text for now)
-  2. Water-quality thresholds (no status field or threshold lines until these exist)
+  2. (Answered 2026-12-18: no water-quality thresholds. Show numbers and charts only, with no status field, threshold lines or status colours.)
   3. (Answered 2026-12-07: the map stays behind login.)
 - TOR v2 also leaves open what "measurement result" on a map pin means (clause 1.2.2) and what the AI should read from a photo (1.3.3); see `docs/tor.md` §4.
 - LINE binding was decided for the trial on 2026-11-25 (not a final TOR answer): LINE binds to a web user (`users.line_user_id`), photos go to the location that user chose in LIFF (`users.line_location_id`), new LIFF registrants have no team until an admin assigns one, owner and admin can unlink.
@@ -65,7 +65,7 @@ npm run lint
 - Add API calls in `src/api/<resource>.js` as thin wrappers around `apiClient`. Pages don't call axios directly.
 - `apiClient` moves the server's error message into `err.message`, so pages display that.
 - Hiding UI by role is for usability only; the backend enforces permissions.
-- Styling is a soft console: tokens at the top of `src/index.css`. A navy header band sits behind each page title, and periwinkle (`--indigo`) is for interaction and selection. Teal is the data colour (pins, readings). Teams and indicator types get categorical hues `--c1..--c4` through `src/lib/tone.js`, ranked by sorted id. Keep status colors (green, amber, red) out of the UI until water-quality thresholds exist.
+- Styling is a soft console: tokens at the top of `src/index.css`. A navy header band sits behind each page title, and periwinkle (`--indigo`) is for interaction and selection. Teal is the data colour (pins, readings). Teams and indicator types get categorical hues `--c1..--c4` through `src/lib/tone.js`, ranked by sorted id. Keep status colors (green, amber, red) out of the UI: there are no water-quality thresholds, so nothing may read as good or bad water.
 
 Map markers are clustered with `react-leaflet-cluster` in `MapPage.jsx`. Keep each pin's `position` array and `icon` stable between renders (memoised in `LocationMarker`): a new array makes react-leaflet call `setLatLng`, which collapses an open spiderfy fan.
 
